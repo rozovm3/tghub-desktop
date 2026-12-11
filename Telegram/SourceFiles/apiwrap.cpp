@@ -107,6 +107,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localimageloader.h"
 #include "storage/storage_account.h"
 #include "support/support_helper.h"
+#include "tghub/tghub_ghost.h"
 #include "tgw/tgw_storage.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/emoji_stake_box.h"
@@ -4058,7 +4059,9 @@ void ApiWrap::sendAction(const SendAction &action) {
 		const auto sublist = monoforumPeerId
 			? action.history->peer->monoforumSublistFor(monoforumPeerId)
 			: nullptr;
-		if (topic) {
+		if (TGHub::Ghost::HoldsReadOnSend(action.history)) {
+			// TGHub Ghost Mode: sending doesn't read the chat.
+		} else if (topic) {
 			topic->readTillEnd();
 		} else if (sublist && sublist->parentChat()) {
 			sublist->readTillEnd();
@@ -4161,7 +4164,9 @@ FullMsgId ApiWrap::forwardMessages(
 	const auto history = action.history;
 	const auto peer = history->peer;
 
-	if (!action.options.scheduled && !action.options.shortcutId) {
+	if (!action.options.scheduled
+		&& !action.options.shortcutId
+		&& !TGHub::Ghost::HoldsReadOnSend(history)) { // TGHub Ghost Mode.
 		histories.readInbox(history);
 	}
 	const auto sendAs = action.options.sendAs;

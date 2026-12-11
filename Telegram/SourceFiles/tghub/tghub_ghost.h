@@ -9,9 +9,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/flags.h"
 
+class History;
+class HistoryItem;
+
 namespace Main {
 class Session;
 } // namespace Main
+
+namespace Ui {
+class PopupMenu;
+} // namespace Ui
 
 // TGHub Ghost Mode: the settings and the checks the hooks in upstream code
 // ask. Stored per account in the account's encrypted prefs, all off by
@@ -48,5 +55,30 @@ void Set(not_null<Main::Session*> session, Options options);
 // SendProgressManager and emoji interactions: don't send this status.
 // Speaking in a group call is never hidden.
 [[nodiscard]] bool HidesTyping(not_null<Main::Session*> session);
+
+// Automatic reading (visible messages, new messages in an open chat,
+// topic / comments / sublist): when true the read mark doesn't move and
+// the chat honestly stays unread; shown notifications are dismissed.
+[[nodiscard]] bool HoldsAutoRead(not_null<HistoryItem*> item);
+
+// Sending or forwarding into a chat reads it in upstream: not in ghost.
+[[nodiscard]] bool HoldsReadOnSend(not_null<History*> history);
+
+// While alive, HoldsAutoRead() lets reading through: the "Read" action.
+class ManualRead final {
+public:
+	ManualRead();
+	~ManualRead();
+
+	[[nodiscard]] static bool Active();
+
+};
+
+// "Read" in the message context menu: reads this message and everything
+// above it, here and on the server. In an album: up to its last message.
+void AddReadUntilAction(
+	not_null<Ui::PopupMenu*> menu,
+	HistoryItem *item,
+	Fn<void(not_null<HistoryItem*>)> markReadTill);
 
 } // namespace TGHub::Ghost

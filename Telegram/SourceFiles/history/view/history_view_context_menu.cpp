@@ -84,6 +84,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_send.h"
 #include "menu/menu_timecode_action.h"
 #include "settings/sections/settings_premium.h"
+#include "tghub/tghub_ghost.h"
 #include "tgw/tgw_log_box.h"
 #include "tgw/tgw_selection.h"
 #include "ui/boxes/confirm_box.h"
@@ -1391,6 +1392,12 @@ void AddTopMessageActions(
 	AddFactcheckAction(menu, request, list);
 	AddPinMessageAction(menu, request, list);
 	AddViewStatisticsAction(menu, request, list);
+	TGHub::Ghost::AddReadUntilAction( // TGHub Ghost Mode: "Read".
+		menu,
+		request.item,
+		crl::guard(list, [=](not_null<HistoryItem*> item) {
+			list->delegate()->listMarkReadTill(item);
+		}));
 }
 
 void AddMessageActions(

@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/history_unread_things.h"
 #include "main/main_session.h"
+#include "tghub/tghub_ghost.h"
 #include "window/notifications_manager.h"
 
 #include <QtGui/QPainter>
@@ -600,6 +601,9 @@ void SavedSublist::requestUnreadCount() {
 }
 
 void SavedSublist::readTill(not_null<HistoryItem*> item) {
+	if (TGHub::Ghost::HoldsAutoRead(item)) { // TGHub Ghost Mode.
+		return;
+	}
 	readTill(item->id, item);
 }
 

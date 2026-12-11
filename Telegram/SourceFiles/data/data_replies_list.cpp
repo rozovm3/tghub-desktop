@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_helpers.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tghub/tghub_ghost.h"
 #include "window/notifications_manager.h"
 
 namespace Data {
@@ -917,6 +918,9 @@ void RepliesList::requestUnreadCount() {
 }
 
 void RepliesList::readTill(not_null<HistoryItem*> item) {
+	if (TGHub::Ghost::HoldsAutoRead(item)) { // TGHub Ghost Mode.
+		return;
+	}
 	readTill(item->id, item);
 }
 
