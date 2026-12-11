@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class History;
 class HistoryItem;
+class PeerData;
 
 namespace Api {
 struct SendAction;
@@ -148,6 +149,10 @@ void AfterReaction(not_null<HistoryItem*> item);
 // Not in Saved Messages, chats with bots, channel direct messages, paid
 // messages, already scheduled ones, quick replies and view-once media.
 void ApplyToSend(Api::SendAction &action);
+
+// ShouldSendSilent, which every way of sending asks: "Send without sound",
+// never / in Ghost Mode / always. A choice made when sending wins.
+[[nodiscard]] bool SendsSilent(not_null<PeerData*> peer);
 
 // ApiWrap::sendFiles / sendFile / sendVoiceMessage: a delayed message with
 // an upload waits 12 s + max(6 s, 0.7 s a megabyte) + 1 s. View-once

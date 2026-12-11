@@ -334,6 +334,10 @@ void ApplyToSend(Api::SendAction &action) {
 	options.tghubDelayed = true;
 }
 
+bool SendsSilent(not_null<PeerData*> peer) {
+	return Get(&peer->session()).sendsSilent();
+}
+
 Api::SendAction WithUpload(const Api::SendAction &action, int64 bytes) {
 	auto result = action;
 	if (result.options.tghubDelayed) {

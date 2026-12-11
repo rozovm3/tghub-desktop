@@ -49,6 +49,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_notifications_manager.h"
 #include "settings/settings_credits_graphics.h"
 #include "storage/storage_account.h"
+#include "tghub/tghub_ghost.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/emoji_stake_box.h" // InsufficientTonBox
 #include "ui/controls/ton_common.h"
@@ -634,7 +635,9 @@ bool ShouldSendSilent(
 		|| (peer->isBroadcast()
 			&& peer->owner().notifySettings().silentPosts(peer))
 		|| (peer->session().supportMode()
-			&& peer->session().settings().supportAllSilent());
+			&& peer->session().settings().supportAllSilent())
+		// TGHub Ghost Mode: "Send without sound", unless chosen otherwise.
+		|| (!options.silent.has_value() && TGHub::Ghost::SendsSilent(peer));
 }
 
 HistoryItem *LookupReplyTo(not_null<History*> history, FullMsgId replyTo) {
