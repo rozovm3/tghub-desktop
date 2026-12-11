@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "tghub/tghub_ghost.h"
 
+#include "api/api_updates.h"
+#include "apiwrap.h"
 #include "base/weak_ptr.h"
 #include "core/application.h"
 #include "data/data_groups.h"
@@ -59,7 +61,8 @@ rpl::producer<Options> Value(not_null<Main::Session*> session) {
 }
 
 void Set(not_null<Main::Session*> session, Options options) {
-	if (Get(session) == options) {
+	const auto was = Get(session);
+	if (was == options) {
 		return;
 	}
 	if (options) {
@@ -68,10 +71,21 @@ void Set(not_null<Main::Session*> session, Options options) {
 		session->local().clearPref(kPrefKey);
 	}
 	Changes().fire_copy(session);
+
+	const auto online = Option::DontSendOnline;
+	if ((was & online) != (options & online)) {
+		// Switched on while the app is in use: one "offline" goes out.
+		// Switched off: "online" goes out as usual if the app is in use.
+		session->api().updates().updateOnline();
+	}
 }
 
 bool HidesTyping(not_null<Main::Session*> session) {
 	return Has(session, Option::DontSendTyping);
+}
+
+bool HidesOnline(not_null<Main::Session*> session) {
+	return Has(session, Option::DontSendOnline);
 }
 
 bool HidesStoryView(not_null<Main::Session*> session) {

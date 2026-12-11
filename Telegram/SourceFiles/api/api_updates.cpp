@@ -72,6 +72,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_facade.h"
 #include "storage/storage_shared_media.h"
 #include "storage/storage_user_photos.h"
+#include "tghub/tghub_ghost.h"
 #include "tgw/tgw_state.h"
 #include "tgw/tgw_storage.h"
 #include "ui/boxes/confirm_box.h"
@@ -1102,6 +1103,9 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 				int(config.offlineIdleTimeout - idle));
 			Assert(updateIn >= 0);
 		}
+	}
+	if (TGHub::Ghost::HidesOnline(&session())) {
+		isOnline = false; // TGHub Ghost Mode: idle tracking stays as is.
 	}
 	auto ms = crl::now();
 	if (isOnline != _lastWasOnline

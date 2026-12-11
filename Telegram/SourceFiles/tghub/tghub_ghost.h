@@ -56,6 +56,12 @@ void Set(not_null<Main::Session*> session, Options options);
 // Speaking in a group call is never hidden.
 [[nodiscard]] bool HidesTyping(not_null<Main::Session*> session);
 
+// Updates::updateOnline: the app counts as not in use, so neither
+// account.updateStatus(offline: false) nor its periodic repeats are sent,
+// and no "offline" at start or quit either. Switching it on while the app
+// is in use sends one "offline".
+[[nodiscard]] bool HidesOnline(not_null<Main::Session*> session);
+
 // Stories::markAsRead: the story is seen on this device only, neither
 // stories.readStories nor stories.incrementStoryViews is sent.
 [[nodiscard]] bool HidesStoryView(not_null<Main::Session*> session);
