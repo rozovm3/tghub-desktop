@@ -18,10 +18,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #endif // TDESKTOP_ALLOW_CLOSED_ALPHA
 
 // used in Updater.cpp and Setup.iss for Windows
-constexpr auto AppId = "{53F49750-6209-4FBF-9CA8-7A333C87D1ED}"_cs;
+// TGHub: own name, id and exe, so data, shortcuts and notifications are
+// apart from the official app ("Telegram" in the name: API terms 2.3).
+constexpr auto AppId = "{00D65E61-E336-4231-A0E4-1256D55A08A1}"_cs;
 constexpr auto AppNameOld = "Telegram Win (Unofficial)"_cs;
-constexpr auto AppName = "Telegram Desktop"_cs;
-constexpr auto AppFile = "Telegram"_cs;
+constexpr auto AppName = "TGHub"_cs;
+constexpr auto AppFile = "TGHub"_cs;
 constexpr auto AppVersion = 7005003;
 constexpr auto AppVersionStr = "7.5.3";
 constexpr auto AppBetaVersion = false;

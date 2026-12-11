@@ -3188,6 +3188,9 @@ else()
     set(bundle_entitlements "Telegram.entitlements")
     set(output_name "Telegram")
 endif()
+if (WIN32)
+    set(output_name "TGHub") # TGHub: TGHub.exe
+endif()
 
 if (CMAKE_GENERATOR STREQUAL Xcode)
     set(bundle_identifier_plist "$(PRODUCT_BUNDLE_IDENTIFIER)")
