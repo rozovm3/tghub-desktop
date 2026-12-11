@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
 #include "support/support_templates.h"
+#include "tghub/tghub_menus.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/button_context_menu.h"
 #include "ui/controls/swipe_handler.h"
@@ -814,6 +815,9 @@ void MainMenu::setupMenu() {
 	)->setClickedCallback([=] {
 		controller->showSettings();
 	});
+
+	// TGHub Ghost Mode: the switch of this account.
+	TGHub::AddMainMenuToggle(_menu, controller);
 
 	_nightThemeToggle = addAction(
 		tr::lng_menu_night_mode(),

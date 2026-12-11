@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "platform/platform_notifications_manager.h"
 #include "platform/platform_specific.h"
+#include "tghub/tghub_menus.h"
 #include "tray_accounts_menu.h"
 
 #include <QtWidgets/QApplication>
@@ -106,6 +107,11 @@ void Tray::rebuildMenu() {
 		_tray.addAction(
 			std::move(notificationsText),
 			[=] { toggleSoundNotifications(); });
+
+		// TGHub Ghost Mode: the switch of the active account.
+		_tray.addAction(
+			TGHub::TrayToggleText(_textUpdates.events()),
+			[] { TGHub::TrayToggle(); });
 	}
 
 	_tray.addAction(tr::lng_quit_from_tray(), [] { Core::Quit(); });

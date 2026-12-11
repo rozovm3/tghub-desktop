@@ -19,6 +19,20 @@ enum class Phrase {
 	DontSendTyping,
 	GhostModeAbout,
 	ReadUntil,
+	SendOfflineAfterOnline,
+	LockHint,
+	ReadAfterAction,
+	ReadAfterActionAbout,
+	UseScheduledMessages,
+	UseScheduledMessagesAbout,
+	SendWithoutSound,
+	SendWithoutSoundNever,
+	SendWithoutSoundInGhostMode,
+	SendWithoutSoundAlways,
+	SuggestForStories,
+	SuggestForStoriesAbout,
+	TurnGhostModeOn,
+	TurnGhostModeOff,
 };
 
 [[nodiscard]] QString Text(Phrase phrase);

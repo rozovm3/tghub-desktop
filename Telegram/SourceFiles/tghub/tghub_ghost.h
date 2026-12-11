@@ -35,6 +35,9 @@ enum class Option : uint32 {
 	DontSendOnline = (1U << 2),
 	// No "typing..." style status is sent.
 	DontSendTyping = (1U << 3),
+	// After a delivered message or a sent reaction one "offline" goes out.
+	// Only together with DontSendOnline.
+	SendOfflineAfterOnline = (1U << 4),
 };
 inline constexpr bool is_flag_type(Option) { return true; }
 using Options = base::flags<Option>;
@@ -44,11 +47,50 @@ inline constexpr auto kAllOptions = std::array{
 	Option::DontReadStories,
 	Option::DontSendOnline,
 	Option::DontSendTyping,
+	Option::SendOfflineAfterOnline,
 };
 
-[[nodiscard]] Options Get(not_null<Main::Session*> session);
-[[nodiscard]] rpl::producer<Options> Value(not_null<Main::Session*> session);
-void Set(not_null<Main::Session*> session, Options options);
+enum class SendWithoutSound {
+	Never = 0,
+	InGhostMode = 1,
+	Always = 2,
+};
+
+struct Settings {
+	// The options of the "Ghost Mode" switch.
+	Options options;
+	// Options the switch leaves alone.
+	Options locked;
+	// While reads are held back, sending a message or a reaction to a chat
+	// reads it up to its newest message.
+	bool readAfterAction = true;
+	// While Ghost Mode is on, messages go out scheduled a few seconds ahead.
+	bool useScheduledMessages = false;
+	SendWithoutSound sendWithoutSound = SendWithoutSound::Never;
+	// Opening stories with DontReadStories off asks whether to send views.
+	bool suggestForStories = false;
+
+	// Every option that isn't locked is on, and at least one option is.
+	[[nodiscard]] bool active() const;
+	// What the switch does: every option that isn't locked takes the value.
+	[[nodiscard]] Settings withGhostMode(bool enabled) const;
+	[[nodiscard]] bool sendsSilent() const;
+
+	friend inline bool operator==(
+		const Settings &,
+		const Settings &) = default;
+};
+
+[[nodiscard]] Settings Get(not_null<Main::Session*> session);
+[[nodiscard]] rpl::producer<Settings> Value(
+	not_null<Main::Session*> session);
+void Set(not_null<Main::Session*> session, const Settings &settings);
+
+// Fires when the settings of any account change.
+[[nodiscard]] rpl::producer<> Changed();
+
+// The main menu and the tray menu switch: Settings::withGhostMode.
+void Toggle(not_null<Main::Session*> session);
 
 // Hooks.
 

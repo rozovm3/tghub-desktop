@@ -52,6 +52,61 @@ QString Text(Phrase phrase) {
 			"above it is marked read.");
 	case Phrase::ReadUntil:
 		return pick("Прочитать", "Read");
+	case Phrase::SendOfflineAfterOnline:
+		return pick(
+			"Автоматический «офлайн»",
+			"Go offline automatically");
+	case Phrase::LockHint:
+		return pick(
+			"Нажмите на опцию правой кнопкой, чтобы зафиксировать её "
+			"значение: переключатель «Режим призрака» её не меняет. "
+			"«Автоматический «офлайн»» отправляет «не в сети» сразу после "
+			"ваших сообщений и реакций и работает вместе с «Не отправлять "
+			"«онлайн»».",
+			"Right-click an option to lock its value: the Ghost Mode switch "
+			"leaves it alone. \"Go offline automatically\" sends "
+			"\"offline\" right after your messages and reactions and works "
+			"together with \"Don't send online status\".");
+	case Phrase::ReadAfterAction:
+		return pick("Читать при действиях", "Read on interaction");
+	case Phrase::ReadAfterActionAbout:
+		return pick(
+			"Чат читается, когда вы отправляете в него сообщение или "
+			"реакцию. Действует, пока включено «Не читать сообщения».",
+			"A chat is marked read when you send a message or a reaction "
+			"to it. Works while \"Don't read messages\" is on.");
+	case Phrase::UseScheduledMessages:
+		return pick("Использовать отложку", "Use scheduled messages");
+	case Phrase::UseScheduledMessagesAbout:
+		return pick(
+			"Пока режим призрака включён, сообщения уходят отложенными на "
+			"12 секунд, с файлами дольше: сама отправка не показывает вас "
+			"«в сети». Не действует в Избранном и в чатах с ботами.",
+			"While Ghost Mode is on, messages go out scheduled 12 seconds "
+			"ahead, longer with files, so sending them does not show you "
+			"online. Not in Saved Messages or chats with bots.");
+	case Phrase::SendWithoutSound:
+		return pick("Отправлять без звука", "Send without sound");
+	case Phrase::SendWithoutSoundNever:
+		return pick("Никогда", "Never");
+	case Phrase::SendWithoutSoundInGhostMode:
+		return pick("В режиме призрака", "In Ghost Mode");
+	case Phrase::SendWithoutSoundAlways:
+		return pick("Всегда", "Always");
+	case Phrase::SuggestForStories:
+		return pick(
+			"Предлагать призрака для историй",
+			"Suggest Ghost Mode for stories");
+	case Phrase::SuggestForStoriesAbout:
+		return pick(
+			"Когда вы открываете истории, а «Не читать истории» выключено, "
+			"спросить, отправлять ли просмотры.",
+			"When you open stories while \"Don't read stories\" is off, "
+			"ask whether to send the views.");
+	case Phrase::TurnGhostModeOn:
+		return pick("Включить режим призрака", "Turn Ghost Mode on");
+	case Phrase::TurnGhostModeOff:
+		return pick("Выключить режим призрака", "Turn Ghost Mode off");
 	}
 	Unexpected("Phrase in TGHub::Text.");
 }

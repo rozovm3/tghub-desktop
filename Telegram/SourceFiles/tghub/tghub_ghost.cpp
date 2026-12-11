@@ -27,9 +27,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace TGHub::Ghost {
 namespace {
 
-// One int in the account's encrypted prefs (Storage::Account::writePref):
-// the bits of Options. Missing means all off.
-constexpr auto kPrefKey = std::string_view("tghub_ghost_mode");
+// Ints in the account's encrypted prefs (Storage::Account::writePref),
+// a missing one means its default:
+// - the bits of Settings::options, all off by default;
+// - the bits of Settings::locked;
+// - the rest, the bits below, zero meaning the defaults.
+constexpr auto kOptionsKey = std::string_view("tghub_ghost_mode");
+constexpr auto kLockedKey = std::string_view("tghub_ghost_locked");
+constexpr auto kExtraKey = std::string_view("tghub_ghost_extra");
+
+constexpr auto kReadAfterActionOff = 0x01;
+constexpr auto kUseScheduledMessages = 0x02;
+constexpr auto kSuggestForStories = 0x04;
+constexpr auto kSendWithoutSoundShift = 8;
+constexpr auto kSendWithoutSoundMask = 0x03;
 
 int ManualReadDepth = 0;
 
@@ -38,18 +49,89 @@ int ManualReadDepth = 0;
 	return result;
 }
 
+[[nodiscard]] int ReadInt(
+		not_null<Main::Session*> session,
+		std::string_view key) {
+	return session->local().readPref<int>(key, 0);
+}
+
+void WriteInt(
+		not_null<Main::Session*> session,
+		std::string_view key,
+		int value) {
+	if (value) {
+		session->local().writePref<int>(key, value);
+	} else {
+		session->local().clearPref(key);
+	}
+}
+
+[[nodiscard]] Options ReadOptions(
+		not_null<Main::Session*> session,
+		std::string_view key) {
+	return Options::from_raw(uint32(ReadInt(session, key)));
+}
+
 [[nodiscard]] bool Has(not_null<Main::Session*> session, Option option) {
-	return (Get(session) & option) != 0;
+	return (ReadOptions(session, kOptionsKey) & option) != 0;
 }
 
 } // namespace
 
-Options Get(not_null<Main::Session*> session) {
-	const auto raw = session->local().readPref<int>(kPrefKey, 0);
-	return Options::from_raw(uint32(raw));
+bool Settings::active() const {
+	auto any = false;
+	for (const auto option : kAllOptions) {
+		if (options & option) {
+			any = true;
+		} else if (!(locked & option)) {
+			return false;
+		}
+	}
+	return any;
 }
 
-rpl::producer<Options> Value(not_null<Main::Session*> session) {
+Settings Settings::withGhostMode(bool enabled) const {
+	auto result = *this;
+	for (const auto option : kAllOptions) {
+		if (locked & option) {
+			continue;
+		} else if (enabled) {
+			result.options |= option;
+		} else {
+			result.options &= ~Options(option);
+		}
+	}
+	return result;
+}
+
+bool Settings::sendsSilent() const {
+	switch (sendWithoutSound) {
+	case SendWithoutSound::Never: return false;
+	case SendWithoutSound::InGhostMode: return active();
+	case SendWithoutSound::Always: return true;
+	}
+	Unexpected("SendWithoutSound in TGHub::Ghost::Settings::sendsSilent.");
+}
+
+Settings Get(not_null<Main::Session*> session) {
+	const auto extra = ReadInt(session, kExtraKey);
+	const auto silent = (extra >> kSendWithoutSoundShift)
+		& kSendWithoutSoundMask;
+	return {
+		.options = ReadOptions(session, kOptionsKey),
+		.locked = ReadOptions(session, kLockedKey),
+		.readAfterAction = !(extra & kReadAfterActionOff),
+		.useScheduledMessages = (extra & kUseScheduledMessages) != 0,
+		.sendWithoutSound = (silent == int(SendWithoutSound::Always))
+			? SendWithoutSound::Always
+			: (silent == int(SendWithoutSound::InGhostMode))
+			? SendWithoutSound::InGhostMode
+			: SendWithoutSound::Never,
+		.suggestForStories = (extra & kSuggestForStories) != 0,
+	};
+}
+
+rpl::producer<Settings> Value(not_null<Main::Session*> session) {
 	return rpl::single(
 		Get(session)
 	) | rpl::then(Changes().events(
@@ -60,24 +142,37 @@ rpl::producer<Options> Value(not_null<Main::Session*> session) {
 	}));
 }
 
-void Set(not_null<Main::Session*> session, Options options) {
+void Set(not_null<Main::Session*> session, const Settings &settings) {
 	const auto was = Get(session);
-	if (was == options) {
+	if (was == settings) {
 		return;
 	}
-	if (options) {
-		session->local().writePref<int>(kPrefKey, int(options.value()));
-	} else {
-		session->local().clearPref(kPrefKey);
-	}
+	WriteInt(session, kOptionsKey, int(settings.options.value()));
+	WriteInt(session, kLockedKey, int(settings.locked.value()));
+	WriteInt(
+		session,
+		kExtraKey,
+		(settings.readAfterAction ? 0 : kReadAfterActionOff)
+			| (settings.useScheduledMessages ? kUseScheduledMessages : 0)
+			| (settings.suggestForStories ? kSuggestForStories : 0)
+			| (int(settings.sendWithoutSound) << kSendWithoutSoundShift));
 	Changes().fire_copy(session);
 
 	const auto online = Option::DontSendOnline;
-	if ((was & online) != (options & online)) {
+	if ((was.options & online) != (settings.options & online)) {
 		// Switched on while the app is in use: one "offline" goes out.
 		// Switched off: "online" goes out as usual if the app is in use.
 		session->api().updates().updateOnline();
 	}
+}
+
+rpl::producer<> Changed() {
+	return Changes().events() | rpl::to_empty;
+}
+
+void Toggle(not_null<Main::Session*> session) {
+	const auto settings = Get(session);
+	Set(session, settings.withGhostMode(!settings.active()));
 }
 
 bool HidesTyping(not_null<Main::Session*> session) {
