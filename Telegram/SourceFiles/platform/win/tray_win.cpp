@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "storage/localstorage.h"
+#include "tghub/tghub_app_icon.h"
 #include "tray.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
@@ -110,6 +111,14 @@ bool DarkTasbarValueValid/* = false*/;
 	static auto ScaledLogoNoMargin = base::flat_map<int, QImage>();
 	static auto ScaledLogoDark = base::flat_map<int, QImage>();
 	static auto ScaledLogoLight = base::flat_map<int, QImage>();
+
+	// TGHub: the app icon can be changed while the app runs.
+	static auto ScaledIcon = TGHub::CurrentAppIcon();
+	if (ScaledIcon != TGHub::CurrentAppIcon()) {
+		ScaledIcon = TGHub::CurrentAppIcon();
+		ScaledLogo.clear();
+		ScaledLogoNoMargin.clear();
+	}
 
 	const auto darkMode = IsDarkTaskbar();
 	auto &scaled = (monochrome && darkMode)

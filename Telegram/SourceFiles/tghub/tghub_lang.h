@@ -36,6 +36,10 @@ enum class Phrase {
 	StoryPromptText,
 	StoryPromptHide,
 	StoryPromptView,
+	AppIcon,
+	AppIconDefault,
+	AppIconStreaks,
+	AppIconAbout,
 };
 
 [[nodiscard]] QString Text(Phrase phrase);

@@ -8,6 +8,10 @@ three polygons in a 1024x1024 box (the dart takes about 60% of it), each
 stroked 18 px with the background colour and round joins, which leaves the
 thin gaps between the facets.
 
+The second icon, "Speed lines" (docs/brand/tghub-plane-streaks.svg), is a
+choice in Settings > TGHub: only its window, taskbar and tray pictures are
+built (art/tghub_streaks_logo_256*.png), the exe keeps the main icon.
+
 The monochrome tray icons (Settings > Advanced > Monochrome icon) get the
 dart's white silhouette in place of Telegram's paper plane.
 
@@ -22,6 +26,14 @@ FACETS = [
     ((0xFF, 0xB0, 0x40), [(865.0, 180.6), (159.0, 367.4), (491.0, 434.0)]),
     ((0xC9, 0x6F, 0x00), [(865.0, 180.6), (491.0, 434.0), (454.8, 524.8), (550.4, 505.0)]),
     ((0xFF, 0x90, 0x00), [(865.0, 180.6), (550.4, 505.0), (558.3, 843.4)]),
+]
+STREAKS = [
+    ((0xC9, 0x6F, 0x00), [(365.7, 396.7), (407.2, 446.1), (159.0, 612.3)]),
+    ((0xFF, 0x90, 0x00), [(433.8, 508.0), (475.3, 557.4), (162.9, 777.5)]),
+    ((0xC9, 0x6F, 0x00), [(531.7, 594.5), (573.2, 643.9), (374.3, 768.6)]),
+    ((0xFF, 0xB0, 0x40), [(865.0, 188.3), (175.5, 370.8), (499.7, 435.9)]),
+    ((0xC9, 0x6F, 0x00), [(865.0, 188.3), (499.7, 435.9), (464.5, 524.4), (557.8, 505.1)]),
+    ((0xFF, 0x90, 0x00), [(865.0, 188.3), (557.8, 505.1), (565.6, 835.7)]),
 ]
 # The tray and title bar sizes draw the dart larger to stay readable: 1.3
 # times the dart of the first icons, which the shared sources made 1.15
@@ -44,7 +56,7 @@ MONOCHROME = {
 }
 
 
-def render(size, margin=0.0, radius=0.22, zoom=None):
+def render(size, margin=0.0, radius=0.22, zoom=None, facets=FACETS):
     """The icon as a size x size RGBA image.
 
     margin: transparent border around the tile, as a fraction of size.
@@ -65,7 +77,7 @@ def render(size, margin=0.0, radius=0.22, zoom=None):
         fill=BACKGROUND)
     scale = tile / 1024.0
     width = max(1, round(STROKE * scale * zoom))
-    for color, points in FACETS:
+    for color, points in facets:
         mapped = [
             (inset + (512 + (x - 512) * zoom) * scale,
              inset + (512 + (y - 512) * zoom) * scale)
@@ -93,7 +105,7 @@ def save_monochrome():
         for x, y in OUTLINE)
     for name, extra in MONOCHROME.items():
         path = os.path.join(ICONS, name)
-        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        with open(path, 'w', encoding='utf-8') as f:
             f.write('<?xml version="1.0" encoding="UTF-8"?>\n'
                     '<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" '
                     'xmlns="http://www.w3.org/2000/svg">\n'
@@ -107,6 +119,8 @@ def main():
     # Same transparent margins as the official files they replace.
     save('logo_256.png', render(256, margin=10 / 256))
     save('logo_256_no_margin.png', render(256))
+    save('tghub_streaks_logo_256.png', render(256, margin=10 / 256, facets=STREAKS))
+    save('tghub_streaks_logo_256_no_margin.png', render(256, facets=STREAKS))
     save('icon_round512@2x.png', render(1024, margin=50 / 1024))
     for base in (16, 32, 48, 64, 128, 256, 512):
         save('icon%d.png' % base, render(base, margin=(0 if base < 32 else 10 / 256)))

@@ -2944,6 +2944,8 @@ PRIVATE
     settings.cpp
     settings.h
     stdafx.h
+    tghub/tghub_app_icon.cpp
+    tghub/tghub_app_icon.h
     tghub/tghub_ghost.cpp
     tghub/tghub_ghost.h
     tghub/tghub_lang.cpp

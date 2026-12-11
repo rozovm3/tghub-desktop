@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_specific.h"
 #include "platform/platform_window_title.h"
 #include "storage/localstorage.h"
+#include "tghub/tghub_app_icon.h"
 #include "tray.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/title_sub_widget.h"
@@ -145,14 +146,13 @@ base::options::toggle OptionDisableTouchbar({
 const char kOptionNewWindowsSizeAsFirst[] = "new-windows-size-as-first";
 const char kOptionDisableTouchbar[] = "touchbar-disabled";
 
+// TGHub: the app icon chosen in Settings > TGHub.
 const QImage &Logo() {
-	static const auto result = QImage(u":/gui/art/logo_256.png"_q);
-	return result;
+	return TGHub::AppIconLogo(false);
 }
 
 const QImage &LogoNoMargin() {
-	static const auto result = QImage(u":/gui/art/logo_256_no_margin.png"_q);
-	return result;
+	return TGHub::AppIconLogo(true);
 }
 
 void ConvertIconToBlack(QImage &image) {

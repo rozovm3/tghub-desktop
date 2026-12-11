@@ -117,6 +117,18 @@ QString Text(Phrase phrase) {
 		return pick("Не отправлять", "Don't send");
 	case Phrase::StoryPromptView:
 		return pick("Смотреть открыто", "View normally");
+	case Phrase::AppIcon:
+		return pick("Иконка приложения", "App icon");
+	case Phrase::AppIconDefault:
+		return pick("Основная", "Default");
+	case Phrase::AppIconStreaks:
+		return pick("Острые полосы", "Speed lines");
+	case Phrase::AppIconAbout:
+		return pick(
+			"Меняется значок окна, панели задач и трея. Значок файла "
+			"TGHub.exe и его ярлыков остаётся основным.",
+			"Changes the icon of the window, the taskbar and the tray. "
+			"TGHub.exe and its shortcuts keep the default icon.");
 	}
 	Unexpected("Phrase in TGHub::Text.");
 }

@@ -365,6 +365,12 @@ void BuildSectionButtons(SectionBuilder &builder) {
 	const auto controller = builder.controller();
 	const auto showOther = builder.showOther();
 
+	// TGHub: Settings > TGHub first, in a block of its own.
+	TGHub::AddSettingsButton(builder);
+	builder.addSkip();
+	builder.addDivider();
+	builder.addSkip();
+
 	if (!session->supportMode()) {
 		builder.addButton({
 			.title = tr::lng_settings_my_account(),
@@ -390,8 +396,6 @@ void BuildSectionButtons(SectionBuilder &builder) {
 		.icon = { &st::menuIconLock },
 		.keywords = { u"security"_q, u"passcode"_q, u"password"_q, u"2fa"_q },
 	});
-
-	TGHub::AddSettingsButton(builder); // TGHub: Settings > TGHub.
 
 	builder.addSectionButton({
 		.title = tr::lng_settings_section_chat_settings(),

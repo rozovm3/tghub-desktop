@@ -10,24 +10,32 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/event_filter.h"
 #include "main/main_session.h"
 #include "settings/settings_builder.h"
+#include "settings/settings_common.h"
 #include "settings/settings_common_session.h"
 #include "settings/settings_notifications_common.h"
+#include "tghub/tghub_app_icon.h"
 #include "tghub/tghub_ghost.h"
 #include "tghub/tghub_lang.h"
+#include "ui/painter.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
+#include "ui/wrap/padding_wrap.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
+#include "styles/style_widgets.h"
 
 namespace TGHub {
 namespace {
 
 using Ghost::Option;
 using Ghost::Options;
+
+// The corner radius of the icon tiles, as a fraction of their side.
+constexpr auto kAppIconTileRadius = 0.22;
 
 [[nodiscard]] Phrase OptionPhrase(Option option) {
 	switch (option) {
@@ -252,6 +260,162 @@ void SetupGhostMode(
 		&Ghost::Settings::suggestForStories);
 }
 
+// The tile of an icon in the app icon choice, framed when chosen.
+class AppIconCheck final : public Ui::AbstractCheckView {
+public:
+	explicit AppIconCheck(AppIcon icon);
+
+	QSize getSize() const override;
+	void paint(QPainter &p, int left, int top, int outerWidth) override;
+	QImage prepareRippleMask() const override;
+	bool checkRippleStartPosition(QPoint position) const override;
+
+private:
+	void checkedChangedHook(anim::type animated) override;
+
+	const AppIcon _icon;
+
+};
+
+AppIconCheck::AppIconCheck(AppIcon icon)
+: AbstractCheckView(st::defaultRadio.duration, false, nullptr)
+, _icon(icon) {
+}
+
+QSize AppIconCheck::getSize() const {
+	return st::settingsThemePreviewSize;
+}
+
+void AppIconCheck::paint(QPainter &p, int left, int top, int outerWidth) {
+	auto hq = PainterHighQualityEnabler(p);
+	const auto size = getSize();
+	const auto side = std::min(size.width(), size.height());
+	const auto frame = QRect(
+		left + (size.width() - side) / 2,
+		top + (size.height() - side) / 2,
+		side,
+		side);
+	const auto line = st::settingsThemeOutlineWidth;
+	const auto inset = 2 * line;
+	const auto tile = frame.marginsRemoved({ inset, inset, inset, inset });
+	p.drawImage(tile, AppIconImage(_icon, true));
+
+	const auto toggled = currentAnimationValue();
+	if (toggled <= 0.) {
+		return;
+	}
+	const auto half = line / 2.;
+	auto pen = QPen(st::defaultRadio.toggledFg);
+	pen.setWidthF(line);
+	p.setPen(pen);
+	p.setBrush(Qt::NoBrush);
+	p.setOpacity(toggled);
+	const auto radius = tile.width() * kAppIconTileRadius + inset - half;
+	p.drawRoundedRect(
+		QRectF(frame).adjusted(half, half, -half, -half),
+		radius,
+		radius);
+	p.setOpacity(1.);
+}
+
+QImage AppIconCheck::prepareRippleMask() const {
+	return QImage();
+}
+
+bool AppIconCheck::checkRippleStartPosition(QPoint position) const {
+	return false;
+}
+
+void AppIconCheck::checkedChangedHook(anim::type animated) {
+}
+
+[[nodiscard]] Phrase AppIconPhrase(AppIcon icon) {
+	switch (icon) {
+	case AppIcon::Default: return Phrase::AppIconDefault;
+	case AppIcon::Streaks: return Phrase::AppIconStreaks;
+	}
+	Unexpected("AppIcon in TGHub::AppIconPhrase.");
+}
+
+// "App icon": the icons side by side, as the default themes in Settings.
+void SetupAppIcon(not_null<Ui::VerticalLayout*> container) {
+	Ui::AddSkip(container);
+	Ui::AddSubsectionTitle(container, Value(Phrase::AppIcon));
+
+	const auto block = container->add(
+		object_ptr<Ui::FixedHeightWidget>(container));
+	const auto group = std::make_shared<Ui::RadioenumGroup<AppIcon>>(
+		CurrentAppIcon());
+	auto buttons = std::vector<not_null<Ui::Radioenum<AppIcon>*>>();
+	for (const auto icon : kAppIcons) {
+		const auto button = Ui::CreateChild<Ui::Radioenum<AppIcon>>(
+			block,
+			group,
+			icon,
+			QString(),
+			st::settingsTheme,
+			std::make_unique<AppIconCheck>(icon));
+		button->setAllowTextLines(2);
+		Value(
+			AppIconPhrase(icon)
+		) | rpl::on_next([=](const QString &text) {
+			button->setText(text);
+			button->resizeToWidth(st::settingsThemePreviewSize.width());
+		}, button->lifetime());
+		button->setCheckAlignment(style::al_top);
+		buttons.push_back(button);
+	}
+	const auto padding = st::settingsButtonNoIcon.padding;
+	auto left = padding.left();
+	auto height = 0;
+	for (const auto button : buttons) {
+		button->moveToLeft(left, 0);
+		left += button->width() + padding.left();
+		height = std::max(height, button->height());
+	}
+	block->resize(block->width(), height);
+
+	group->setChangedCallback([](AppIcon icon) {
+		SetAppIcon(icon);
+	});
+	AppIconValue(
+	) | rpl::on_next([=](AppIcon icon) {
+		group->setValue(icon);
+	}, block->lifetime());
+
+	Ui::AddSkip(container);
+	Ui::AddDividerText(container, Value(Phrase::AppIconAbout));
+}
+
+// Settings > TGHub > Ghost Mode.
+class GhostModeSection final : public Settings::Section<GhostModeSection> {
+public:
+	GhostModeSection(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller);
+
+	[[nodiscard]] rpl::producer<QString> title() override;
+
+};
+
+GhostModeSection::GhostModeSection(
+	QWidget *parent,
+	not_null<Window::SessionController*> controller)
+: Settings::Section<GhostModeSection>(parent, controller) {
+	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
+	const auto session = &controller->session();
+	const auto settings = content->lifetime().make_state<
+		rpl::variable<Ghost::Settings>
+	>(Ghost::Value(session));
+	SetupGhostMode(content, session, settings);
+	Ui::ResizeFitChild(this, content);
+}
+
+rpl::producer<QString> GhostModeSection::title() {
+	return Value(Phrase::GhostMode);
+}
+
+// Settings > TGHub: every TGHub setting, as in AyuGram.
 class TGHubSection final : public Settings::Section<TGHubSection> {
 public:
 	TGHubSection(
@@ -268,10 +432,29 @@ TGHubSection::TGHubSection(
 : Settings::Section<TGHubSection>(parent, controller) {
 	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
 	const auto session = &controller->session();
-	const auto settings = content->lifetime().make_state<
-		rpl::variable<Ghost::Settings>
-	>(Ghost::Value(session));
-	SetupGhostMode(content, session, settings);
+
+	Ui::AddSkip(content);
+	auto count = Ghost::Value(
+		session
+	) | rpl::map([](const Ghost::Settings &settings) {
+		return QString::number(CountEnabled(settings.options))
+			+ '/'
+			+ QString::number(Ghost::kAllOptions.size());
+	});
+	Settings::AddButtonWithLabel(
+		content,
+		Value(Phrase::GhostMode),
+		std::move(count),
+		st::settingsButton,
+		{ &st::menuIconStealth }
+	)->setClickedCallback([=] {
+		showOther(GhostModeSection::Id());
+	});
+	Ui::AddSkip(content);
+	Ui::AddDivider(content);
+
+	SetupAppIcon(content);
+
 	Ui::ResizeFitChild(this, content);
 }
 
@@ -290,12 +473,14 @@ void AddSettingsButton(Settings::Builder::SectionBuilder &builder) {
 	builder.addButton({
 		.id = u"main/tghub"_q,
 		.title = rpl::single(u"TGHub"_q),
-		.icon = { &st::menuIconStealth },
+		.icon = { &st::menuIconCustomize },
 		.onClick = [=] { showOther(SettingsId()); },
 		.keywords = {
 			u"tghub"_q,
 			u"ghost"_q,
 			QString::fromUtf8("призрак"),
+			u"icon"_q,
+			QString::fromUtf8("иконка"),
 		},
 	});
 }
