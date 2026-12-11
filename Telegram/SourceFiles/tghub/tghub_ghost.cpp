@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_updates.h"
 #include "apiwrap.h"
+#include "base/timer.h"
 #include "base/weak_ptr.h"
 #include "core/application.h"
 #include "data/data_groups.h"
@@ -42,6 +43,11 @@ constexpr auto kSuggestForStories = 0x04;
 constexpr auto kSendWithoutSoundShift = 8;
 constexpr auto kSendWithoutSoundMask = 0x03;
 
+// "Go offline automatically": after a message the server confirmed, after
+// a reaction (its request is just being sent).
+constexpr auto kOfflineAfterSent = crl::time(500);
+constexpr auto kOfflineAfterReaction = crl::time(2000);
+
 int ManualReadDepth = 0;
 
 [[nodiscard]] rpl::event_stream<not_null<Main::Session*>> &Changes() {
@@ -74,6 +80,52 @@ void WriteInt(
 
 [[nodiscard]] bool Has(not_null<Main::Session*> session, Option option) {
 	return (ReadOptions(session, kOptionsKey) & option) != 0;
+}
+
+[[nodiscard]] bool SendsOffline(not_null<Main::Session*> session) {
+	const auto options = ReadOptions(session, kOptionsKey);
+	return (options & Option::SendOfflineAfterOnline)
+		&& (options & Option::DontSendOnline);
+}
+
+using OfflineTimers = base::flat_map<
+	not_null<Main::Session*>,
+	std::unique_ptr<base::Timer>>;
+
+[[nodiscard]] OfflineTimers &Timers() {
+	static auto result = OfflineTimers();
+	return result;
+}
+
+void SendOfflineAfter(not_null<Main::Session*> session, crl::time delay) {
+	if (!SendsOffline(session)) {
+		return;
+	}
+	auto &timers = Timers();
+	auto i = timers.find(session);
+	if (i == end(timers)) {
+		i = timers.emplace(
+			session,
+			std::make_unique<base::Timer>([=] {
+				if (SendsOffline(session)) {
+					session->api().request(
+						MTPaccount_UpdateStatus(MTP_bool(true))
+					).send();
+				}
+			})).first;
+		session->lifetime().add([=] {
+			Timers().remove(session);
+		});
+	}
+	// A later action moves the request: one per burst.
+	i->second->callOnce(delay);
+}
+
+void CancelOffline(not_null<Main::Session*> session) {
+	const auto i = Timers().find(session);
+	if (i != end(Timers())) {
+		i->second->cancel();
+	}
 }
 
 } // namespace
@@ -158,6 +210,9 @@ void Set(not_null<Main::Session*> session, const Settings &settings) {
 			| (int(settings.sendWithoutSound) << kSendWithoutSoundShift));
 	Changes().fire_copy(session);
 
+	if (!SendsOffline(session)) {
+		CancelOffline(session);
+	}
 	const auto online = Option::DontSendOnline;
 	if ((was.options & online) != (settings.options & online)) {
 		// Switched on while the app is in use: one "offline" goes out.
@@ -219,6 +274,14 @@ bool HoldsAutoRead(not_null<HistoryItem*> item) {
 
 bool HoldsReadOnSend(not_null<History*> history) {
 	return Has(&history->session(), Option::DontReadMessages);
+}
+
+void AfterSent(not_null<Main::Session*> session) {
+	SendOfflineAfter(session, kOfflineAfterSent);
+}
+
+void AfterReaction(not_null<HistoryItem*> item) {
+	SendOfflineAfter(&item->history()->session(), kOfflineAfterReaction);
 }
 
 ManualRead::ManualRead() {

@@ -122,6 +122,17 @@ void Toggle(not_null<Main::Session*> session);
 // Sending or forwarding into a chat reads it in upstream: not in ghost.
 [[nodiscard]] bool HoldsReadOnSend(not_null<History*> history);
 
+// "Go offline automatically": a sent message or reaction shows the account
+// online, so one account.updateStatus(offline: true) follows it, once per
+// burst of actions, never on a timer of its own. Only while the app itself
+// doesn't send "online" (DontSendOnline): its own repeats would fight this.
+
+// Histories::sendPreparedMessage: the server took a message.
+void AfterSent(not_null<Main::Session*> session);
+
+// Reactions::send: a reaction is being sent (not taken back).
+void AfterReaction(not_null<HistoryItem*> item);
+
 // While alive, HoldsAutoRead() lets reading through: the "Read" action.
 class ManualRead final {
 public:

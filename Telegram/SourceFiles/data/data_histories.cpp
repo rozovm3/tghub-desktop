@@ -1226,6 +1226,9 @@ int Histories::sendPreparedMessage(
 				api->applyUpdates(result, randomId);
 				done(result, response);
 				finish();
+
+				// TGHub Ghost Mode: "Go offline automatically".
+				TGHub::Ghost::AfterSent(session);
 			}).fail([=](
 					const MTP::Error &error,
 					const MTP::Response &response) {
