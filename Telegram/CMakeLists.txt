@@ -2944,6 +2944,12 @@ PRIVATE
     settings.cpp
     settings.h
     stdafx.h
+    tghub/tghub_ghost.cpp
+    tghub/tghub_ghost.h
+    tghub/tghub_lang.cpp
+    tghub/tghub_lang.h
+    tghub/tghub_settings.cpp
+    tghub/tghub_settings.h
     tray_accounts_menu.h
     tray.cpp
     tray.h

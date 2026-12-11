@@ -62,6 +62,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_power_saving.h"
 #include "settings/settings_scale_preview.h"
 #include "storage/localstorage.h"
+#include "tghub/tghub_settings.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/peer_qr_box.h"
 #include "ui/controls/userpic_button.h"
@@ -389,6 +390,8 @@ void BuildSectionButtons(SectionBuilder &builder) {
 		.icon = { &st::menuIconLock },
 		.keywords = { u"security"_q, u"passcode"_q, u"password"_q, u"2fa"_q },
 	});
+
+	TGHub::AddSettingsButton(builder); // TGHub: Settings > TGHub.
 
 	builder.addSectionButton({
 		.title = tr::lng_settings_section_chat_settings(),

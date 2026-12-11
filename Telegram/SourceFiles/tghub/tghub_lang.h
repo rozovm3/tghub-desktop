@@ -1,0 +1,27 @@
+/*
+This file is part of TGHub, an unofficial client
+based on the official Telegram Desktop source.
+
+For license and copyright information please follow this link:
+https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+*/
+#pragma once
+
+namespace TGHub {
+
+// Our own strings, Russian and English. Telegram's server language packs
+// don't know our keys, so they are not in lang.strings.
+enum class Phrase {
+	GhostMode,
+	DontReadMessages,
+	DontReadStories,
+	DontSendOnline,
+	DontSendTyping,
+	GhostModeAbout,
+	ReadUntil,
+};
+
+[[nodiscard]] QString Text(Phrase phrase);
+[[nodiscard]] rpl::producer<QString> Value(Phrase phrase);
+
+} // namespace TGHub
