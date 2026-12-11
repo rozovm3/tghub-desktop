@@ -1,0 +1,8 @@
+{
+  "upstream": "https://github.com/telegramdesktop/tdesktop",
+  "tag": "v7.5.3",
+  "telegram_commit": "2ace1e894515be4cf8c9e9c69347346404effe42",
+  "visual_studio": "2022",
+  "msvc_toolset": "14.44",
+  "windows_sdk": "10.0.26100.0"
+}
