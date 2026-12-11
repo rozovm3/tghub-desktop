@@ -119,7 +119,8 @@ void Toggle(not_null<Main::Session*> session);
 // the chat honestly stays unread; shown notifications are dismissed.
 [[nodiscard]] bool HoldsAutoRead(not_null<HistoryItem*> item);
 
-// Sending or forwarding into a chat reads it in upstream: not in ghost.
+// Sending or forwarding into a chat reads it in upstream: in ghost only
+// with "Read on interaction" (on by default).
 [[nodiscard]] bool HoldsReadOnSend(not_null<History*> history);
 
 // "Go offline automatically": a sent message or reaction shows the account
@@ -130,7 +131,9 @@ void Toggle(not_null<Main::Session*> session);
 // Histories::sendPreparedMessage: the server took a message.
 void AfterSent(not_null<Main::Session*> session);
 
-// Reactions::send: a reaction is being sent (not taken back).
+// Reactions::send: a reaction is being sent (not taken back). With "Read
+// on interaction" it also reads the chat up to its newest message, as
+// sending a message does.
 void AfterReaction(not_null<HistoryItem*> item);
 
 // While alive, HoldsAutoRead() lets reading through: the "Read" action.

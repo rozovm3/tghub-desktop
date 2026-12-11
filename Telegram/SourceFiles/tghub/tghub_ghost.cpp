@@ -12,9 +12,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer.h"
 #include "base/weak_ptr.h"
 #include "core/application.h"
+#include "data/data_forum_topic.h"
 #include "data/data_groups.h"
 #include "data/data_histories.h"
 #include "data/data_media_types.h"
+#include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
@@ -273,7 +275,9 @@ bool HoldsAutoRead(not_null<HistoryItem*> item) {
 }
 
 bool HoldsReadOnSend(not_null<History*> history) {
-	return Has(&history->session(), Option::DontReadMessages);
+	const auto settings = Get(&history->session());
+	return (settings.options & Option::DontReadMessages)
+		&& !settings.readAfterAction;
 }
 
 void AfterSent(not_null<Main::Session*> session) {
@@ -281,7 +285,21 @@ void AfterSent(not_null<Main::Session*> session) {
 }
 
 void AfterReaction(not_null<HistoryItem*> item) {
-	SendOfflineAfter(&item->history()->session(), kOfflineAfterReaction);
+	const auto history = item->history();
+	const auto settings = Get(&history->session());
+	if ((settings.options & Option::DontReadMessages)
+		&& settings.readAfterAction) {
+		// What ApiWrap::sendAction reads when a message is sent.
+		const auto sublist = item->savedSublist();
+		if (const auto topic = item->topic()) {
+			topic->readTillEnd();
+		} else if (sublist && sublist->parentChat()) {
+			sublist->readTillEnd();
+		} else {
+			history->owner().histories().readInbox(history);
+		}
+	}
+	SendOfflineAfter(&history->session(), kOfflineAfterReaction);
 }
 
 ManualRead::ManualRead() {
