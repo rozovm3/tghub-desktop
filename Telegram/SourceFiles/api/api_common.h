@@ -41,6 +41,8 @@ struct SendOptions {
 	bool fromStickerSet = false;
 	crl::time ttlSeconds = 0;
 	SuggestOptions suggest;
+	// TGHub Ghost Mode: `scheduled` was set by "Use scheduled messages".
+	bool tghubDelayed = false;
 
 	[[nodiscard]] bool sendSilent() const;
 

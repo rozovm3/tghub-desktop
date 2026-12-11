@@ -12,12 +12,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 class History;
 class HistoryItem;
 
+namespace Api {
+struct SendAction;
+} // namespace Api
+
 namespace Main {
 class Session;
 } // namespace Main
 
 namespace Ui {
 class PopupMenu;
+struct PreparedList;
 } // namespace Ui
 
 // TGHub Ghost Mode: the settings and the checks the hooks in upstream code
@@ -135,6 +140,24 @@ void AfterSent(not_null<Main::Session*> session);
 // on interaction" it also reads the chat up to its newest message, as
 // sending a message does.
 void AfterReaction(not_null<HistoryItem*> item);
+
+// "Use scheduled messages": while Ghost Mode is on, a message sent from the
+// message field (HistoryWidget / ChatWidget::prepareSendAction) or as a
+// reply to a notification goes out scheduled 12 s ahead, marked with
+// SendOptions::tghubDelayed, so sending it doesn't show the account online.
+// Not in Saved Messages, chats with bots, channel direct messages, paid
+// messages, already scheduled ones, quick replies and view-once media.
+void ApplyToSend(Api::SendAction &action);
+
+// ApiWrap::sendFiles / sendFile / sendVoiceMessage: a delayed message with
+// an upload waits 12 s + max(6 s, 0.7 s a megabyte) + 1 s. View-once
+// media aren't delayed: they can't be scheduled.
+[[nodiscard]] Api::SendAction WithUpload(
+	const Api::SendAction &action,
+	int64 bytes);
+[[nodiscard]] Api::SendAction WithUpload(
+	const Api::SendAction &action,
+	const Ui::PreparedList &list);
 
 // While alive, HoldsAutoRead() lets reading through: the "Read" action.
 class ManualRead final {

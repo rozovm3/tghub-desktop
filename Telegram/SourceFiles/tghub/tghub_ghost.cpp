@@ -7,15 +7,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "tghub/tghub_ghost.h"
 
+#include "api/api_common.h"
 #include "api/api_updates.h"
 #include "apiwrap.h"
 #include "base/timer.h"
+#include "base/unixtime.h"
 #include "base/weak_ptr.h"
 #include "core/application.h"
 #include "data/data_forum_topic.h"
 #include "data/data_groups.h"
 #include "data/data_histories.h"
 #include "data/data_media_types.h"
+#include "data/data_peer.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "history/history.h"
@@ -23,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "storage/storage_account.h"
 #include "tghub/tghub_lang.h"
+#include "ui/chat/attach/attach_prepare.h"
 #include "ui/widgets/popup_menu.h"
 #include "window/notifications_manager.h"
 #include "styles/style_menu_icons.h"
@@ -44,6 +48,11 @@ constexpr auto kUseScheduledMessages = 0x02;
 constexpr auto kSuggestForStories = 0x04;
 constexpr auto kSendWithoutSoundShift = 8;
 constexpr auto kSendWithoutSoundMask = 0x03;
+
+// "Use scheduled messages": the delay of a message, of one with an upload.
+constexpr auto kScheduleDelay = TimeId(12);
+constexpr auto kUploadDelayMin = TimeId(6);
+constexpr auto kUploadSecondsPerMegabyte = 0.7;
 
 // "Go offline automatically": after a message the server confirmed, after
 // a reaction (its request is just being sent).
@@ -300,6 +309,63 @@ void AfterReaction(not_null<HistoryItem*> item) {
 		}
 	}
 	SendOfflineAfter(&history->session(), kOfflineAfterReaction);
+}
+
+void ApplyToSend(Api::SendAction &action) {
+	auto &options = action.options;
+	const auto peer = action.history->peer;
+	const auto settings = Get(&peer->session());
+	if (!settings.useScheduledMessages
+		|| !settings.active()
+		|| peer->isSelf()
+		|| peer->isBot()
+		|| peer->isMonoforum()
+		|| peer->starsPerMessageChecked() > 0
+		|| options.scheduled
+		|| options.shortcutId
+		|| options.price
+		|| options.starsApproved
+		|| options.suggest.exists
+		|| options.ttlSeconds
+		|| action.replaceMediaOf) {
+		return;
+	}
+	options.scheduled = base::unixtime::now() + kScheduleDelay;
+	options.tghubDelayed = true;
+}
+
+Api::SendAction WithUpload(const Api::SendAction &action, int64 bytes) {
+	auto result = action;
+	if (result.options.tghubDelayed) {
+		const auto megabytes = double(std::max(bytes, int64(0)))
+			/ (1024. * 1024.);
+		const auto upload = std::max(
+			kUploadDelayMin,
+			TimeId(std::ceil(megabytes * kUploadSecondsPerMegabyte)));
+		result.options.scheduled = base::unixtime::now()
+			+ kScheduleDelay
+			+ upload
+			+ 1;
+	}
+	return result;
+}
+
+Api::SendAction WithUpload(
+		const Api::SendAction &action,
+		const Ui::PreparedList &list) {
+	if (ranges::any_of(list.files, &Ui::PreparedFile::ttlSeconds)) {
+		auto result = action;
+		if (result.options.tghubDelayed) {
+			result.options.scheduled = 0;
+			result.options.tghubDelayed = false;
+		}
+		return result;
+	}
+	auto bytes = int64(0);
+	for (const auto &file : list.files) {
+		bytes += file.size;
+	}
+	return WithUpload(action, bytes);
 }
 
 ManualRead::ManualRead() {

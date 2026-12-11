@@ -104,6 +104,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "support/support_autocomplete.h"
 #include "support/support_common.h"
 #include "support/support_preload.h"
+#include "tghub/tghub_ghost.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/choose_theme_controller.h"
@@ -769,7 +770,10 @@ ChatWidget::ChatWidget(
 					== _composeControls->draftReplyingToMessage().messageId);
 			auto cancelledReply = false;
 			auto cancelledSuggest = false;
-			if (action.options.scheduled || !_justMarkingAsRead) {
+			// TGHub Ghost Mode: "Use scheduled messages" stays in the chat.
+			const auto scheduled = action.options.scheduled
+				&& !action.options.tghubDelayed;
+			if (scheduled || !_justMarkingAsRead) {
 				if (replyMatches || lastKeyboardUsed) {
 					cancelledReply = cancelReply(lastKeyboardUsed);
 				}
@@ -777,7 +781,7 @@ ChatWidget::ChatWidget(
 					cancelledSuggest = cancelSuggestPost();
 				}
 			}
-			if (action.options.scheduled) {
+			if (scheduled) {
 				if (_topic) {
 					crl::on_main(this, [=, t = _topic] {
 						controller->showSection(
@@ -2450,6 +2454,9 @@ Api::SendAction ChatWidget::prepareSendAction(
 		_peer->id,
 		_repliesRootId,
 		_monoforumPeerId);
+
+	// TGHub Ghost Mode: "Use scheduled messages".
+	TGHub::Ghost::ApplyToSend(result);
 	return result;
 }
 

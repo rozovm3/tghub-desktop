@@ -41,6 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/audio/media_audio_track.h"
 #include "mtproto/mtproto_config.h"
 #include "platform/platform_notifications_manager.h"
+#include "tghub/tghub_ghost.h"
 #include "window/notifications_manager_default.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
@@ -1681,6 +1682,8 @@ void Manager::notificationReplied(
 		.monoforumPeerId = monoforumPeerId,
 	};
 	message.action.clearDraft = false;
+	// TGHub Ghost Mode: "Use scheduled messages".
+	TGHub::Ghost::ApplyToSend(message.action);
 	history->session().api().sendMessage(std::move(message));
 
 	if (item && item->isUnreadMention() && !item->isIncomingUnreadMedia()) {

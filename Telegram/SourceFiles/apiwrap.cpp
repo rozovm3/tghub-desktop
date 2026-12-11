@@ -4050,7 +4050,8 @@ mtpRequestId ApiWrap::requestGlobalMedia(
 }
 
 void ApiWrap::sendAction(const SendAction &action) {
-	if (!action.options.scheduled
+	// TGHub Ghost Mode: "Use scheduled messages" counts as sent now.
+	if ((!action.options.scheduled || action.options.tghubDelayed)
 		&& !action.options.shortcutId
 		&& !action.replaceMediaOf) {
 		const auto topicRootId = action.replyTo.topicRootId;
@@ -4527,7 +4528,9 @@ void ApiWrap::sendVoiceMessage(
 		std::shared_ptr<Media::Encode::VideoSource> videoSource,
 		const SendAction &action) {
 	const auto caption = TextWithTags();
-	const auto to = FileLoadTaskOptions(action);
+	// TGHub Ghost Mode: "Use scheduled messages" waits for the upload.
+	const auto to = FileLoadTaskOptions(
+		TGHub::Ghost::WithUpload(action, result.size()));
 	_fileLoader->addTask(
 		std::make_unique<FileLoadTask>(FileLoadTask::VoiceArgs{
 			.session = &session(),
@@ -4607,6 +4610,8 @@ void ApiWrap::sendFiles(
 				&Ui::PreparedFile::sendAsVoice))) {
 		album = nullptr;
 	}
+	// TGHub Ghost Mode: "Use scheduled messages" waits for the upload.
+	action = TGHub::Ghost::WithUpload(action, list);
 	const auto to = FileLoadTaskOptions(action);
 	const auto animationAsGif = !Data::RestrictionError(
 		action.history->peer,
@@ -4667,7 +4672,9 @@ void ApiWrap::sendFile(
 		const QByteArray &fileContent,
 		SendMediaType type,
 		const SendAction &action) {
-	const auto to = FileLoadTaskOptions(action);
+	// TGHub Ghost Mode: "Use scheduled messages" waits for the upload.
+	const auto to = FileLoadTaskOptions(
+		TGHub::Ghost::WithUpload(action, fileContent.size()));
 	auto caption = TextWithTags();
 	const auto spoiler = false;
 	_fileLoader->addTask(std::make_unique<FileLoadTask>(FileLoadTask::Args{

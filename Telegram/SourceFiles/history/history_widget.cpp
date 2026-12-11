@@ -174,6 +174,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "support/support_common.h"
 #include "support/support_helper.h"
 #include "support/support_preload.h"
+#include "tghub/tghub_ghost.h"
 #include "tgw/tgw_scroll.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/report_box_graphics.h"
@@ -1240,7 +1241,8 @@ HistoryWidget::HistoryWidget(
 		const auto lastKeyboardUsed = lastForceReplyReplied(
 			action.replyTo.messageId);
 		if (action.replaceMediaOf) {
-		} else if (action.options.scheduled) {
+		} else if (action.options.scheduled
+			&& !action.options.tghubDelayed) { // TGHub Ghost Mode.
 			cancelReplyOrSuggest(lastKeyboardUsed);
 			crl::on_main(this, [=, history = action.history] {
 				controller->showSection(
@@ -6032,6 +6034,9 @@ Api::SendAction HistoryWidget::prepareSendAction(
 			_history->peer).get()
 		: nullptr;
 	result.clearDraft = !isComposeBoxOpen();
+
+	// TGHub Ghost Mode: "Use scheduled messages".
+	TGHub::Ghost::ApplyToSend(result);
 	return result;
 }
 
