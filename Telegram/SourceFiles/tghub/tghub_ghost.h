@@ -43,4 +43,10 @@ inline constexpr auto kAllOptions = std::array{
 [[nodiscard]] rpl::producer<Options> Value(not_null<Main::Session*> session);
 void Set(not_null<Main::Session*> session, Options options);
 
+// Hooks.
+
+// SendProgressManager and emoji interactions: don't send this status.
+// Speaking in a group call is never hidden.
+[[nodiscard]] bool HidesTyping(not_null<Main::Session*> session);
+
 } // namespace TGHub::Ghost

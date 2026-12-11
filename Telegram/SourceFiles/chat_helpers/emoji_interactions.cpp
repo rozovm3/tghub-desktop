@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
+#include "tghub/tghub_ghost.h"
 
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonArray>
@@ -316,6 +317,9 @@ void EmojiInteractions::sendAccumulatedOutgoing(
 	}
 	if (bunch.interactions.empty()) {
 		return;
+	} else if (TGHub::Ghost::HidesTyping(_session)) { // TGHub Ghost Mode.
+		animations.erase(from, till);
+		return;
 	}
 	const auto peer = item->history()->peer;
 	const auto emoji = from->emoji;
@@ -474,6 +478,8 @@ void EmojiInteractions::playStarted(not_null<PeerData*> peer, QString emoji) {
 	const auto i = map.find(emoji);
 	const auto now = crl::now();
 	if (i != end(map) && now - i->second < kAccumulateSeenRequests) {
+		return;
+	} else if (TGHub::Ghost::HidesTyping(_session)) { // TGHub Ghost Mode.
 		return;
 	}
 	_session->api().request(MTPmessages_SetTyping(

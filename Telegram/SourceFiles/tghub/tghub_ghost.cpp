@@ -22,6 +22,10 @@ constexpr auto kPrefKey = std::string_view("tghub_ghost_mode");
 	return result;
 }
 
+[[nodiscard]] bool Has(not_null<Main::Session*> session, Option option) {
+	return (Get(session) & option) != 0;
+}
+
 } // namespace
 
 Options Get(not_null<Main::Session*> session) {
@@ -50,6 +54,10 @@ void Set(not_null<Main::Session*> session, Options options) {
 		session->local().clearPref(kPrefKey);
 	}
 	Changes().fire_copy(session);
+}
+
+bool HidesTyping(not_null<Main::Session*> session) {
+	return Has(session, Option::DontSendTyping);
 }
 
 } // namespace TGHub::Ghost

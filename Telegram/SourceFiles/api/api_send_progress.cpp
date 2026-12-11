@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "history/history.h"
 #include "main/main_session.h"
+#include "tghub/tghub_ghost.h"
 
 namespace Api {
 namespace {
@@ -110,6 +111,9 @@ bool SendProgressManager::updated(const Key &key, bool doing) {
 
 void SendProgressManager::send(const Key &key, int progress) {
 	if (skipRequest(key)) {
+		return;
+	} else if (key.type != SendProgressType::Speaking
+		&& TGHub::Ghost::HidesTyping(_session)) { // TGHub Ghost Mode.
 		return;
 	}
 	using Type = SendProgressType;
