@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
+#include "tghub/tghub_ghost.h"
 #include "ui/layers/show.h"
 
 namespace Data {
@@ -1267,13 +1268,17 @@ void Stories::markAsRead(FullStoryId id, bool viewed) {
 		return;
 	}
 	const auto story = *maybeStory;
-	if (story->expired() && story->inProfile()) {
+	const auto ghost = TGHub::Ghost::HidesStoryView(&session());
+	if (story->expired() && story->inProfile() && !ghost) {
 		_incrementViewsPending[id.peer].emplace(id.story);
 		if (!_incrementViewsTimer.isActive()) {
 			_incrementViewsTimer.callOnce(kIncrementViewsDelay);
 		}
 	}
 	if (!bumpReadTill(id.peer, id.story)) {
+		return;
+	} else if (ghost) {
+		// TGHub Ghost Mode: seen on this device only.
 		return;
 	}
 	if (!_markReadPending.contains(id.peer)) {

@@ -73,6 +73,10 @@ bool HidesTyping(not_null<Main::Session*> session) {
 	return Has(session, Option::DontSendTyping);
 }
 
+bool HidesStoryView(not_null<Main::Session*> session) {
+	return Has(session, Option::DontReadStories);
+}
+
 bool HoldsAutoRead(not_null<HistoryItem*> item) {
 	const auto history = item->history();
 	if (!Has(&history->session(), Option::DontReadMessages)

@@ -56,6 +56,10 @@ void Set(not_null<Main::Session*> session, Options options);
 // Speaking in a group call is never hidden.
 [[nodiscard]] bool HidesTyping(not_null<Main::Session*> session);
 
+// Stories::markAsRead: the story is seen on this device only, neither
+// stories.readStories nor stories.incrementStoryViews is sent.
+[[nodiscard]] bool HidesStoryView(not_null<Main::Session*> session);
+
 // Automatic reading (visible messages, new messages in an open chat,
 // topic / comments / sublist): when true the read mark doesn't move and
 // the chat honestly stays unread; shown notifications are dismissed.
