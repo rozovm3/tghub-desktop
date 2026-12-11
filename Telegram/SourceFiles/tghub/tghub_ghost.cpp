@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "data/data_groups.h"
 #include "data/data_histories.h"
+#include "data/data_media_types.h"
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
@@ -75,6 +76,15 @@ bool HidesTyping(not_null<Main::Session*> session) {
 
 bool HidesStoryView(not_null<Main::Session*> session) {
 	return Has(session, Option::DontReadStories);
+}
+
+bool HidesListen(not_null<HistoryItem*> item) {
+	if (!Has(&item->history()->session(), Option::DontReadMessages)
+		|| !item->isIncomingUnreadMedia()) {
+		return false;
+	}
+	const auto media = item->media();
+	return !(media && media->ttlSeconds()) && !item->ttlDestroyAt();
 }
 
 bool HoldsAutoRead(not_null<HistoryItem*> item) {

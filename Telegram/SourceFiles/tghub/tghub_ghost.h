@@ -60,6 +60,12 @@ void Set(not_null<Main::Session*> session, Options options);
 // stories.readStories nor stories.incrementStoryViews is sent.
 [[nodiscard]] bool HidesStoryView(not_null<Main::Session*> session);
 
+// ApiWrap::markContentsRead: a voice or round video message listened to
+// is marked listened on this device only. View-once and timed media still
+// report: their timers depend on it. Mentions, reactions and poll votes
+// in other messages are reported as usual.
+[[nodiscard]] bool HidesListen(not_null<HistoryItem*> item);
+
 // Automatic reading (visible messages, new messages in an open chat,
 // topic / comments / sublist): when true the read mark doesn't move and
 // the chat honestly stays unread; shown notifications are dismissed.

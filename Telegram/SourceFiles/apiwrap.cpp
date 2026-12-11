@@ -1534,7 +1534,8 @@ void ApiWrap::markContentsRead(
 		QVector<MTPint>>();
 	markedIds.reserve(items.size());
 	for (const auto &item : items) {
-		if (!item->markContentsRead(true) || !item->isRegular()) {
+		const auto ghost = TGHub::Ghost::HidesListen(item); // TGHub.
+		if (!item->markContentsRead(true) || !item->isRegular() || ghost) {
 			continue;
 		}
 		if (const auto channel = item->history()->peer->asChannel()) {
@@ -1559,7 +1560,8 @@ void ApiWrap::markContentsRead(
 }
 
 void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
-	if (!item->markContentsRead(true) || !item->isRegular()) {
+	const auto ghost = TGHub::Ghost::HidesListen(item); // TGHub.
+	if (!item->markContentsRead(true) || !item->isRegular() || ghost) {
 		return;
 	}
 	const auto ids = MTP_vector<MTPint>(1, MTP_int(item->id));
