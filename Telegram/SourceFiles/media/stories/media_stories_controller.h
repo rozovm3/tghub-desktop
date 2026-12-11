@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/object_ptr.h"
 #include "data/data_stories.h"
+#include "tghub/tghub_stories.h"
 #include "ui/effects/animations.h"
 
 class QPainter;
@@ -354,6 +355,8 @@ private:
 	int _sliderCount = 0;
 	bool _started = false;
 	bool _viewed = false;
+	// TGHub Ghost Mode: "Suggest Ghost Mode for stories".
+	TGHub::Ghost::StoryViewPrompt _tghubStoryViewPrompt;
 
 	std::vector<Data::StoryLocation> _locations;
 	std::vector<Data::SuggestedReaction> _suggestedReactions;

@@ -33,6 +33,9 @@ enum class Phrase {
 	SuggestForStoriesAbout,
 	TurnGhostModeOn,
 	TurnGhostModeOff,
+	StoryPromptText,
+	StoryPromptHide,
+	StoryPromptView,
 };
 
 [[nodiscard]] QString Text(Phrase phrase);

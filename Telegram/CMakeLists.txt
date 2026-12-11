@@ -2952,6 +2952,8 @@ PRIVATE
     tghub/tghub_menus.h
     tghub/tghub_settings.cpp
     tghub/tghub_settings.h
+    tghub/tghub_stories.cpp
+    tghub/tghub_stories.h
     tray_accounts_menu.h
     tray.cpp
     tray.h

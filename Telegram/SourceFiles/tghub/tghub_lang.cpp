@@ -107,6 +107,16 @@ QString Text(Phrase phrase) {
 		return pick("Включить режим призрака", "Turn Ghost Mode on");
 	case Phrase::TurnGhostModeOff:
 		return pick("Выключить режим призрака", "Turn Ghost Mode off");
+	case Phrase::StoryPromptText:
+		return pick(
+			"Не отправлять просмотры историй? Авторы не увидят вас среди "
+			"зрителей. Это включит «Не читать истории».",
+			"Don't send story views? Authors won't see you among the "
+			"viewers. This turns \"Don't read stories\" on.");
+	case Phrase::StoryPromptHide:
+		return pick("Не отправлять", "Don't send");
+	case Phrase::StoryPromptView:
+		return pick("Смотреть открыто", "View normally");
 	}
 	Unexpected("Phrase in TGHub::Text.");
 }

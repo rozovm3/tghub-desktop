@@ -1399,6 +1399,14 @@ void Controller::markAsRead() {
 		return;
 	}
 	_viewed = true;
+	// TGHub Ghost Mode: "Suggest Ghost Mode for stories".
+	if (_tghubStoryViewPrompt.holds(
+			&shownPeer()->session(),
+			_shown,
+			_started,
+			uiShow())) {
+		return;
+	}
 	shownPeer()->owner().stories().markAsRead(_shown, _started);
 }
 
