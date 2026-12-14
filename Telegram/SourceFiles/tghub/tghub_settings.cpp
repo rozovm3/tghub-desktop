@@ -208,6 +208,13 @@ void SetupGhostMode(
 		container,
 		session,
 		settings,
+		Phrase::HideReadLocally,
+		Phrase::HideReadLocallyAbout,
+		&Ghost::Settings::hideReadLocally);
+	AddToggle(
+		container,
+		session,
+		settings,
 		Phrase::ReadAfterAction,
 		Phrase::ReadAfterActionAbout,
 		&Ghost::Settings::readAfterAction);

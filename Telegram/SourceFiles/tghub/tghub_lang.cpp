@@ -134,6 +134,16 @@ QString Text(Phrase phrase) {
 		return pick(
 			"Неофициальный клиент Telegram\nна основе Telegram API.",
 			"Unofficial Telegram client\nbuilt on the Telegram API.");
+	case Phrase::HideReadLocally:
+		return pick("Скрывать прочитанное у себя", "Hide read locally");
+	case Phrase::HideReadLocallyAbout:
+		return pick(
+			"Пока включено «Не читать сообщения», показанные сообщения "
+			"выглядят прочитанными только у вас: собеседник и сервер "
+			"по-прежнему видят их непрочитанными.",
+			"While \"Don't read messages\" is on, messages you have seen "
+			"look read only to you: the sender and the server still see "
+			"them unread.");
 	case Phrase::AboutText: // {api} is the "Telegram API" link.
 		return pick(
 			"Неофициальный клиент Telegram на основе {api}.",

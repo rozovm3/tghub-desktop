@@ -75,6 +75,9 @@ struct Settings {
 	SendWithoutSound sendWithoutSound = SendWithoutSound::Never;
 	// Opening stories with DontReadStories off asks whether to send views.
 	bool suggestForStories = false;
+	// v1.1: while reads are held back, what was shown looks read here only
+	// (tghub_hide_read.h). On by default, as in AyuGram.
+	bool hideReadLocally = true;
 
 	// Every option that isn't locked is on, and at least one option is.
 	[[nodiscard]] bool active() const;
@@ -113,6 +116,9 @@ void Toggle(not_null<Main::Session*> session);
 // Stories::markAsRead: the story is seen on this device only, neither
 // stories.readStories nor stories.incrementStoryViews is sent.
 [[nodiscard]] bool HidesStoryView(not_null<Main::Session*> session);
+
+// Ghost Mode v1.1 "Hide read locally": DontReadMessages and the switch.
+[[nodiscard]] bool HidesReadLocally(not_null<Main::Session*> session);
 
 // ApiWrap::markContentsRead: a voice or round video message listened to
 // is marked listened on this device only. View-once and timed media still

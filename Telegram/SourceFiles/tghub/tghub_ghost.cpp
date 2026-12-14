@@ -46,6 +46,7 @@ constexpr auto kExtraKey = std::string_view("tghub_ghost_extra");
 constexpr auto kReadAfterActionOff = 0x01;
 constexpr auto kUseScheduledMessages = 0x02;
 constexpr auto kSuggestForStories = 0x04;
+constexpr auto kHideReadLocallyOff = 0x08;
 constexpr auto kSendWithoutSoundShift = 8;
 constexpr auto kSendWithoutSoundMask = 0x03;
 
@@ -191,6 +192,7 @@ Settings Get(not_null<Main::Session*> session) {
 			? SendWithoutSound::InGhostMode
 			: SendWithoutSound::Never,
 		.suggestForStories = (extra & kSuggestForStories) != 0,
+		.hideReadLocally = !(extra & kHideReadLocallyOff),
 	};
 }
 
@@ -218,6 +220,7 @@ void Set(not_null<Main::Session*> session, const Settings &settings) {
 		(settings.readAfterAction ? 0 : kReadAfterActionOff)
 			| (settings.useScheduledMessages ? kUseScheduledMessages : 0)
 			| (settings.suggestForStories ? kSuggestForStories : 0)
+			| (settings.hideReadLocally ? 0 : kHideReadLocallyOff)
 			| (int(settings.sendWithoutSound) << kSendWithoutSoundShift));
 	Changes().fire_copy(session);
 
@@ -239,6 +242,12 @@ rpl::producer<> Changed() {
 void Toggle(not_null<Main::Session*> session) {
 	const auto settings = Get(session);
 	Set(session, settings.withGhostMode(!settings.active()));
+}
+
+bool HidesReadLocally(not_null<Main::Session*> session) {
+	const auto settings = Get(session);
+	return (settings.options & Option::DontReadMessages)
+		&& settings.hideReadLocally;
 }
 
 bool HidesTyping(not_null<Main::Session*> session) {

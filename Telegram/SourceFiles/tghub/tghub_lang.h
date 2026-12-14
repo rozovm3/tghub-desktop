@@ -44,6 +44,8 @@ enum class Phrase {
 	AppIconAbout,
 	IntroAbout,
 	AboutText,
+	HideReadLocally,
+	HideReadLocallyAbout,
 };
 
 [[nodiscard]] QString Text(Phrase phrase);
