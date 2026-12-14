@@ -80,8 +80,8 @@ void UnreadCountChanging(
 	int count);
 
 // Fires when Shown() of a topic or comments may have changed for another
-// reason than its server count: a new mark, the switch. Starts with a
-// value, for rpl::combine.
+// reason than its server count: a new mark, "Don't read messages" turned
+// on or off. Starts with a value, for rpl::combine.
 [[nodiscard]] rpl::producer<> ShownValue(
 	not_null<const History*> history,
 	MsgId rootId);
