@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+struct TextWithEntities;
+
 namespace TGHub {
 
 // Our own strings, Russian and English. Telegram's server language packs
@@ -40,9 +42,14 @@ enum class Phrase {
 	AppIconDefault,
 	AppIconStreaks,
 	AppIconAbout,
+	IntroAbout,
+	AboutText,
 };
 
 [[nodiscard]] QString Text(Phrase phrase);
 [[nodiscard]] rpl::producer<QString> Value(Phrase phrase);
+
+// "Unofficial Telegram client based on the Telegram API", with the link.
+[[nodiscard]] rpl::producer<TextWithEntities> AboutText();
 
 } // namespace TGHub

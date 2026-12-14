@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_account.h"
 #include "main/main_app_config.h"
+#include "tghub/tghub_lang.h"
 
 namespace Intro {
 namespace details {
@@ -21,8 +22,9 @@ StartWidget::StartWidget(
 	not_null<Data*> data)
 : Step(parent, account, data, true) {
 	setMouseTracking(true);
-	setTitleText(rpl::single(u"Telegram Desktop"_q));
-	setDescriptionText(tr::lng_intro_about());
+	// TGHub: our name, and that we are an unofficial client (API 2.2).
+	setTitleText(rpl::single(u"TGHub"_q));
+	setDescriptionText(TGHub::Value(TGHub::Phrase::IntroAbout));
 	show();
 }
 

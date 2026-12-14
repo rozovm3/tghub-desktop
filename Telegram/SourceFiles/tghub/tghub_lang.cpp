@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tghub/tghub_lang.h"
 
 #include "lang/lang_instance.h"
+#include "ui/text/text_utilities.h"
 
 namespace TGHub {
 namespace {
@@ -129,6 +130,14 @@ QString Text(Phrase phrase) {
 			"TGHub.exe и его ярлыков остаётся основным.",
 			"Changes the icon of the window, the taskbar and the tray. "
 			"TGHub.exe and its shortcuts keep the default icon.");
+	case Phrase::IntroAbout: // API terms 2.2: said on the intro screen.
+		return pick(
+			"Неофициальный клиент Telegram\nна основе Telegram API.",
+			"Unofficial Telegram client\nbuilt on the Telegram API.");
+	case Phrase::AboutText: // {api} is the "Telegram API" link.
+		return pick(
+			"Неофициальный клиент Telegram на основе {api}.",
+			"Unofficial Telegram client based on the {api}.");
 	}
 	Unexpected("Phrase in TGHub::Text.");
 }
@@ -140,6 +149,21 @@ rpl::producer<QString> Value(Phrase phrase) {
 		Lang::GetInstance().idChanges()
 	) | rpl::map([=] {
 		return Text(phrase);
+	});
+}
+
+rpl::producer<TextWithEntities> AboutText() {
+	return Value(
+		Phrase::AboutText
+	) | rpl::map([](const QString &text) {
+		const auto api = u"{api}"_q;
+		const auto index = text.indexOf(api);
+		auto result = TextWithEntities{ text.mid(0, index) };
+		result.append(Ui::Text::Link(
+			u"Telegram API"_q,
+			u"https://core.telegram.org/api"_q));
+		result.append(text.mid(index + api.size()));
+		return result;
 	});
 }
 
