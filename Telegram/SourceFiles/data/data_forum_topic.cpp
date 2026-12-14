@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/history_unread_things.h"
 #include "main/main_session.h"
+#include "tghub/tghub_hide_read.h"
 #include "ui/text/text_custom_emoji.h"
 #include "ui/text/text_utilities.h"
 
@@ -362,8 +363,10 @@ void ForumTopic::setRealRootId(MsgId realId) {
 }
 
 void ForumTopic::subscribeToUnreadChanges() {
-	_replies->unreadCountValue(
-	) | rpl::map([=](std::optional<int> value) {
+	rpl::combine(
+		_replies->unreadCountValue(),
+		TGHub::HideRead::ShownValue(history(), _rootId) // TGHub Ghost Mode.
+	) | rpl::map([=](std::optional<int> value, rpl::empty_value) {
 		return value ? _replies->displayedUnreadCount() : value;
 	}) | rpl::distinct_until_changed(
 	) | rpl::combine_previous(

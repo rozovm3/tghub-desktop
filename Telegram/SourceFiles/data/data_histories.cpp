@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_page.h"
 #include "main/main_session.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_hide_read.h"
 #include "window/notifications_manager.h"
 
 namespace Data {
@@ -217,6 +218,7 @@ void Histories::readInbox(not_null<History*> history) {
 
 void Histories::readInboxTill(not_null<HistoryItem*> item) {
 	if (TGHub::Ghost::HoldsAutoRead(item)) { // TGHub Ghost Mode.
+		TGHub::HideRead::Seen(item);
 		return;
 	}
 	const auto shown = item;
@@ -357,6 +359,7 @@ void Histories::readInboxTill(
 
 void Histories::readInboxOnNewMessage(not_null<HistoryItem*> item) {
 	if (TGHub::Ghost::HoldsAutoRead(item)) { // TGHub Ghost Mode.
+		TGHub::HideRead::Seen(item);
 		return;
 	}
 	if (!item->isRegular()) {

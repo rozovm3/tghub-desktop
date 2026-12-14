@@ -74,6 +74,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_facade.h"
 #include "storage/storage_shared_media.h"
 #include "support/support_helper.h"
+#include "tghub/tghub_hide_read.h"
 #include "tgw/tgw_storage.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
@@ -2151,7 +2152,12 @@ void History::calculateFirstUnreadMessage() {
 	}
 
 	_firstUnreadView = nullptr;
-	if (!unreadCount() || !trackUnreadMessages()) {
+	// TGHub Ghost Mode v1.1: what was seen here looks read.
+	const auto readBefore = TGHub::HideRead::ReadTill(
+		this,
+		*_inboxReadBefore - 1) + 1;
+	if (!TGHub::HideRead::Shown(this, unreadCount())
+		|| !trackUnreadMessages()) {
 		return;
 	}
 	for (const auto &block : ranges::views::reverse(blocks)) {
@@ -2160,7 +2166,7 @@ void History::calculateFirstUnreadMessage() {
 			if (!item->isRegular()) {
 				continue;
 			} else if (!item->out()) {
-				if (item->id >= *_inboxReadBefore) {
+				if (item->id >= readBefore) {
 					_firstUnreadView = message.get();
 				} else {
 					return;
@@ -2343,8 +2349,11 @@ void History::outboxRead(not_null<const HistoryItem*> wasRead) {
 }
 
 MsgId History::loadAroundId() const {
-	if (_unreadCount && *_unreadCount > 0 && _inboxReadBefore) {
-		return *_inboxReadBefore;
+	// TGHub Ghost Mode v1.1: what was seen here looks read.
+	if (_unreadCount
+		&& TGHub::HideRead::Shown(this, *_unreadCount) > 0
+		&& _inboxReadBefore) {
+		return TGHub::HideRead::ReadTill(this, *_inboxReadBefore - 1) + 1;
 	}
 	return MsgId(0);
 }
@@ -2384,6 +2393,7 @@ void History::setUnreadCount(int newUnreadCount) {
 		return;
 	}
 	const auto notifier = unreadStateChangeNotifier(useMyUnreadInParent());
+	TGHub::HideRead::UnreadCountChanging(this, MsgId(), newUnreadCount);
 	_unreadCount = newUnreadCount;
 
 	const auto lastOutgoing = [&] {
@@ -2412,6 +2422,14 @@ void History::setUnreadCount(int newUnreadCount) {
 	} else if (!_firstUnreadView && !_unreadBarView && loadedAtBottom()) {
 		calculateFirstUnreadMessage();
 	}
+	if (isLinkedCommunityMember()) {
+		_communityInfo->oneUnreadStateChanged();
+	}
+}
+
+void History::tghubChangeShownUnread(Fn<void()> change) {
+	const auto notifier = unreadStateChangeNotifier(useMyUnreadInParent());
+	change();
 	if (isLinkedCommunityMember()) {
 		_communityInfo->oneUnreadStateChanged();
 	}
@@ -2773,7 +2791,9 @@ void History::getNextScrollTopItem(HistoryBlock *block, int32 i) {
 }
 
 void History::addUnreadBar() {
-	if (!_unreadBarView && _firstUnreadView && unreadCount()) {
+	if (!_unreadBarView
+		&& _firstUnreadView
+		&& TGHub::HideRead::Shown(this, unreadCount())) { // TGHub
 		_unreadBarView = _firstUnreadView;
 		_unreadBarView->createUnreadBar(tr::lng_unread_bar_some());
 	}
@@ -2896,7 +2916,9 @@ Dialogs::BadgesState History::adjustBadgesStateByFolder(
 
 Dialogs::UnreadState History::computeUnreadState() const {
 	auto result = Dialogs::UnreadState();
-	const auto count = _unreadCount.value_or(0);
+	const auto count = TGHub::HideRead::Shown( // TGHub Ghost Mode v1.1.
+		this,
+		_unreadCount.value_or(0));
 	const auto mark = !count && unreadMark();
 	const auto muted = this->muted();
 	result.messages = count;

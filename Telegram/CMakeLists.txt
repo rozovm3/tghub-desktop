@@ -2948,6 +2948,8 @@ PRIVATE
     tghub/tghub_app_icon.h
     tghub/tghub_ghost.cpp
     tghub/tghub_ghost.h
+    tghub/tghub_hide_read.cpp
+    tghub/tghub_hide_read.h
     tghub/tghub_lang.cpp
     tghub/tghub_lang.h
     tghub/tghub_menus.cpp

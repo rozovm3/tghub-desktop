@@ -237,6 +237,8 @@ public:
 	[[nodiscard]] bool unreadCountRefreshNeeded(MsgId readTillId) const;
 
 	void setUnreadCount(int newUnreadCount);
+	// TGHub Ghost Mode v1.1: change what the unread count shows.
+	void tghubChangeShownUnread(Fn<void()> change);
 	void setUnreadMark(bool unread);
 	void setFakeUnreadWhileOpened(bool enabled);
 	[[nodiscard]] bool fakeUnreadWhileOpened() const;

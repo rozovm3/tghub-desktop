@@ -59,6 +59,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_account.h"
 #include "storage/storage_facade.h"
 #include "support/support_helper.h"
+#include "tghub/tghub_hide_read.h"
 #include "tgw/tgw_storage.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/text_utilities.h"
@@ -189,6 +190,8 @@ Session::Session(
 , _fastButtonsBots(std::make_unique<Support::FastButtonsBots>(this))
 , _saveSettingsTimer([=] { saveSettings(); }) {
 	Expects(_settings != nullptr);
+
+	TGHub::HideRead::Start(this); // TGHub Ghost Mode v1.1.
 
 	_api->requestTermsUpdate();
 	_api->requestFullPeer(_user);

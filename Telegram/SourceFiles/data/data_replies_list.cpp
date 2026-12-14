@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_hide_read.h"
 #include "window/notifications_manager.h"
 
 namespace Data {
@@ -853,6 +854,9 @@ MsgId RepliesList::computeOutboxReadTillFull() const {
 }
 
 void RepliesList::setUnreadCount(std::optional<int> count) {
+	if (count) { // TGHub Ghost Mode v1.1.
+		TGHub::HideRead::UnreadCountChanging(_history, _rootId, *count);
+	}
 	_unreadCount = count;
 	if (!count && !_readRequestTimer.isActive() && !_readRequestId) {
 		reloadUnreadCountIfNeeded();
@@ -860,7 +864,21 @@ void RepliesList::setUnreadCount(std::optional<int> count) {
 }
 
 int RepliesList::displayedUnreadCount() const {
-	return (_inboxReadTillId > 1) ? unreadCountCurrent() : 0;
+	return (_inboxReadTillId > 1)
+		? TGHub::HideRead::Shown(_history, _rootId, unreadCountCurrent())
+		: 0; // TGHub Ghost Mode v1.1.
+}
+
+std::optional<int> RepliesList::tghubStillUnread(MsgId tillId) const {
+	return ComputeUnreadCountLocally(
+		tillId,
+		_rootId,
+		_list,
+		_skippedBefore,
+		_skippedAfter,
+		_fullCount.current(),
+		_unreadCount.current(),
+		_inboxReadTillId);
 }
 
 bool RepliesList::isServerSideUnread(
@@ -919,6 +937,7 @@ void RepliesList::requestUnreadCount() {
 
 void RepliesList::readTill(not_null<HistoryItem*> item) {
 	if (TGHub::Ghost::HoldsAutoRead(item)) { // TGHub Ghost Mode.
+		TGHub::HideRead::Seen(this, _history, _rootId, item);
 		return;
 	}
 	readTill(item->id, item);

@@ -1,0 +1,360 @@
+/*
+This file is part of TGHub, an unofficial client
+based on the official Telegram Desktop source.
+
+For license and copyright information please follow this link:
+https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+*/
+#include "tghub/tghub_hide_read.h"
+
+#include "base/timer.h"
+#include "base/weak_ptr.h"
+#include "data/data_replies_list.h"
+#include "data/data_session.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "main/main_session.h"
+#include "storage/storage_account.h"
+#include "tghub/tghub_ghost.h"
+
+#include <QtCore/QDataStream>
+
+namespace TGHub::HideRead {
+namespace {
+
+// A QByteArray in the account's encrypted prefs: version, count, then
+// peer, root, till, hidden, server for each mark.
+constexpr auto kMarksKey = std::string_view("tghub_hide_read");
+constexpr auto kVersion = qint32(1);
+constexpr auto kMaxMarks = 4096;
+constexpr auto kSaveDelay = crl::time(1000);
+
+using Key = std::pair<PeerId, MsgId>;
+
+struct Mark {
+	MsgId till = 0;
+	int hidden = 0;
+	// The server's unread count when hidden was last right.
+	int server = 0;
+	// Shown() takes it into account. Switched mark by mark, each one inside
+	// its chat's unread state notifier, so the chat list totals follow.
+	bool applied = false;
+};
+
+class State final {
+public:
+	explicit State(not_null<Main::Session*> session);
+
+	// Only a mark that is applied.
+	[[nodiscard]] const Mark *find(const Key &key) const;
+	[[nodiscard]] const Mark *lookup(const Key &key) const;
+
+	void set(const Key &key, Mark mark);
+	void countChanging(const Key &key, int count);
+
+	[[nodiscard]] rpl::producer<> shownValue(const Key &key) const;
+
+private:
+	void load();
+	void save();
+	void apply(bool active);
+	void changeShown(const Key &key, Fn<void()> change);
+
+	const not_null<Main::Session*> _session;
+	base::flat_map<Key, Mark> _marks;
+	bool _active = false;
+	base::Timer _saveTimer;
+	rpl::event_stream<Key> _shownChanges;
+	rpl::lifetime _lifetime;
+
+};
+
+[[nodiscard]] auto &States() {
+	static auto result = base::flat_map<
+		not_null<Main::Session*>,
+		std::unique_ptr<State>>();
+	return result;
+}
+
+[[nodiscard]] State *Lookup(not_null<Main::Session*> session) {
+	auto &states = States();
+	const auto i = states.find(session);
+	return (i != end(states)) ? i->second.get() : nullptr;
+}
+
+[[nodiscard]] Key KeyFor(not_null<const History*> history, MsgId rootId) {
+	return { history->peer->id, rootId };
+}
+
+State::State(not_null<Main::Session*> session)
+: _session(session)
+, _active(Ghost::HidesReadLocally(session))
+, _saveTimer([=] { save(); }) {
+	load();
+	Ghost::Changed() | rpl::on_next([=] {
+		apply(Ghost::HidesReadLocally(_session));
+	}, _lifetime);
+}
+
+const Mark *State::find(const Key &key) const {
+	const auto result = lookup(key);
+	return (result && result->applied) ? result : nullptr;
+}
+
+const Mark *State::lookup(const Key &key) const {
+	const auto i = _marks.find(key);
+	return (i != end(_marks)) ? &i->second : nullptr;
+}
+
+void State::set(const Key &key, Mark mark) {
+	mark.applied = _active;
+	changeShown(key, [&] {
+		if (mark.hidden > 0) {
+			_marks[key] = mark;
+		} else {
+			_marks.remove(key);
+		}
+	});
+	_saveTimer.callOnce(kSaveDelay);
+}
+
+void State::countChanging(const Key &key, int count) {
+	const auto i = _marks.find(key);
+	if (i == end(_marks)) {
+		return;
+	}
+	auto &mark = i->second;
+	if (count < mark.server) {
+		// Read from the oldest unread message on: those hidden go first.
+		mark.hidden = std::max(mark.hidden - (mark.server - count), 0);
+	}
+	mark.server = count;
+	if (mark.hidden <= 0) {
+		_marks.erase(i);
+	}
+	_saveTimer.callOnce(kSaveDelay);
+}
+
+rpl::producer<> State::shownValue(const Key &key) const {
+	return rpl::single(rpl::empty) | rpl::then(
+		_shownChanges.events(
+		) | rpl::filter([=](const Key &changed) {
+			return (changed == key);
+		}) | rpl::to_empty);
+}
+
+void State::apply(bool active) {
+	if (_active == active) {
+		return;
+	}
+	_active = active;
+	for (auto &[key, mark] : _marks) {
+		if (mark.applied != active) {
+			const auto raw = &mark;
+			changeShown(key, [=] { raw->applied = active; });
+		}
+	}
+}
+
+void State::changeShown(const Key &key, Fn<void()> change) {
+	if (key.second) {
+		change();
+		_shownChanges.fire_copy(key);
+	} else if (const auto history = _session->data().historyLoaded(
+			key.first)) {
+		history->tghubChangeShownUnread(std::move(change));
+	} else {
+		change();
+	}
+}
+
+void State::load() {
+	const auto data = _session->local().readPref<QByteArray>(
+		kMarksKey,
+		QByteArray());
+	if (data.isEmpty()) {
+		return;
+	}
+	auto stream = QDataStream(data);
+	auto version = qint32();
+	auto count = qint32();
+	stream >> version >> count;
+	if (version != kVersion
+		|| count < 0
+		|| count > kMaxMarks
+		|| stream.status() != QDataStream::Ok) {
+		return;
+	}
+	for (auto i = 0; i != count; ++i) {
+		auto peer = quint64();
+		auto root = qint64();
+		auto till = qint64();
+		auto hidden = qint32();
+		auto server = qint32();
+		stream >> peer >> root >> till >> hidden >> server;
+		if (stream.status() != QDataStream::Ok) {
+			_marks.clear();
+			return;
+		} else if (hidden > 0) {
+			_marks.emplace(
+				Key{ DeserializePeerId(peer), MsgId(root) },
+				Mark{
+					.till = MsgId(till),
+					.hidden = hidden,
+					.server = server,
+					.applied = _active,
+				});
+		}
+	}
+}
+
+void State::save() {
+	if (_marks.empty()) {
+		_session->local().clearPref(kMarksKey);
+		return;
+	}
+	// Past the limit the oldest chats of the map go: they only make some
+	// old unread messages show again.
+	const auto skip = std::max(int(_marks.size()) - kMaxMarks, 0);
+	auto data = QByteArray();
+	{
+		auto stream = QDataStream(&data, QIODevice::WriteOnly);
+		stream << kVersion << qint32(_marks.size() - skip);
+		auto index = 0;
+		for (const auto &[key, mark] : _marks) {
+			if (index++ < skip) {
+				continue;
+			}
+			stream
+				<< SerializePeerId(key.first)
+				<< qint64(key.second.bare)
+				<< qint64(mark.till.bare)
+				<< qint32(mark.hidden)
+				<< qint32(mark.server);
+		}
+	}
+	_session->local().writePref<QByteArray>(kMarksKey, data);
+}
+
+void SeenNow(not_null<HistoryItem*> item) {
+	const auto history = item->history();
+	const auto session = &history->session();
+	const auto state = Lookup(session);
+	if (!state
+		|| !Ghost::HidesReadLocally(session)
+		|| !item->isRegular()
+		|| history->isForum()
+		|| history->amMonoforumAdmin()
+		|| !history->trackUnreadMessages()
+		|| !history->unreadCountKnown()
+		|| item->id <= history->inboxReadTillId()) {
+		return;
+	}
+	const auto key = KeyFor(history, MsgId());
+	if (const auto mark = state->lookup(key); mark && mark->till >= item->id) {
+		return;
+	}
+	const auto still = history->countStillUnreadLocal(item->id);
+	if (!still) {
+		return;
+	}
+	const auto unread = history->unreadCount();
+	state->set(key, {
+		.till = item->id,
+		.hidden = std::max(unread - *still, 0),
+		.server = unread,
+	});
+}
+
+} // namespace
+
+void Start(not_null<Main::Session*> session) {
+	States().emplace(session, std::make_unique<State>(session));
+	session->lifetime().add([=] {
+		States().remove(session);
+	});
+}
+
+void Seen(not_null<HistoryItem*> item) {
+	const auto session = &item->history()->session();
+	if (!Ghost::HidesReadLocally(session) || !item->isRegular()) {
+		return;
+	}
+	const auto id = item->fullId();
+	crl::on_main(session, [=] {
+		if (const auto item = session->data().message(id)) {
+			SeenNow(item);
+		}
+	});
+}
+
+void Seen(
+		not_null<Data::RepliesList*> replies,
+		not_null<History*> history,
+		MsgId rootId,
+		not_null<HistoryItem*> item) {
+	const auto session = &history->session();
+	const auto state = Lookup(session);
+	if (!state
+		|| !Ghost::HidesReadLocally(session)
+		|| !item->isRegular()
+		|| !replies->unreadCountKnown()
+		|| item->id <= replies->computeInboxReadTillFull()) {
+		return;
+	}
+	const auto key = KeyFor(history, rootId);
+	if (const auto mark = state->lookup(key); mark && mark->till >= item->id) {
+		return;
+	}
+	const auto still = replies->tghubStillUnread(item->id);
+	if (!still) {
+		return;
+	}
+	const auto unread = replies->unreadCountCurrent();
+	state->set(key, {
+		.till = item->id,
+		.hidden = std::max(unread - *still, 0),
+		.server = unread,
+	});
+}
+
+int Shown(not_null<const History*> history, int unread) {
+	return Shown(history, MsgId(), unread);
+}
+
+int Shown(not_null<const History*> history, MsgId rootId, int unread) {
+	const auto state = Lookup(&history->session());
+	const auto mark = state ? state->find(KeyFor(history, rootId)) : nullptr;
+	return mark ? std::max(unread - mark->hidden, 0) : unread;
+}
+
+MsgId ReadTill(not_null<const History*> history, MsgId serverReadTill) {
+	return ReadTill(history, MsgId(), serverReadTill);
+}
+
+MsgId ReadTill(
+		not_null<const History*> history,
+		MsgId rootId,
+		MsgId serverReadTill) {
+	const auto state = Lookup(&history->session());
+	const auto mark = state ? state->find(KeyFor(history, rootId)) : nullptr;
+	return mark ? std::max(mark->till, serverReadTill) : serverReadTill;
+}
+
+void UnreadCountChanging(
+		not_null<const History*> history,
+		MsgId rootId,
+		int count) {
+	if (const auto state = Lookup(&history->session())) {
+		state->countChanging(KeyFor(history, rootId), count);
+	}
+}
+
+rpl::producer<> ShownValue(not_null<const History*> history, MsgId rootId) {
+	if (const auto state = Lookup(&history->session())) {
+		return state->shownValue(KeyFor(history, rootId));
+	}
+	return rpl::single(rpl::empty);
+}
+
+} // namespace TGHub::HideRead

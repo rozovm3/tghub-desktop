@@ -105,6 +105,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "support/support_common.h"
 #include "support/support_preload.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_hide_read.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/choose_theme_controller.h"
@@ -4482,9 +4483,13 @@ void ChatWidget::setReplies(std::shared_ptr<Data::RepliesList> replies) {
 	resetRepliesKeyboardState();
 	_repliesLifetime.destroy();
 
-	_replies->unreadCountValue(
-	) | rpl::on_next([=](std::optional<int> count) {
-		refreshUnreadCountBadge(count);
+	rpl::combine(
+		_replies->unreadCountValue(),
+		TGHub::HideRead::ShownValue(_history, _repliesRootId) // TGHub
+	) | rpl::on_next([=](std::optional<int> count, rpl::empty_value) {
+		refreshUnreadCountBadge(count
+			? TGHub::HideRead::Shown(_history, _repliesRootId, *count)
+			: count);
 	}, lifetime());
 
 	unreadCountUpdated();
@@ -4591,7 +4596,10 @@ void ChatWidget::unreadCountUpdated() {
 	} else {
 		refreshUnreadCountBadge(_replies
 			? (_replies->unreadCountKnown()
-				? _replies->unreadCountCurrent()
+				? TGHub::HideRead::Shown( // TGHub Ghost Mode v1.1.
+					_history,
+					_repliesRootId,
+					_replies->unreadCountCurrent())
 				: std::optional<int>())
 			: _sublist
 			? (_sublist->unreadCountKnown()
@@ -5632,8 +5640,12 @@ MessagesBarData ChatWidget::listMessagesBar(
 		|| (_newsHeld && !markLastAsRead)) {
 		return {};
 	}
+	// TGHub Ghost Mode v1.1: what was seen here looks read.
 	const auto repliesTill = _replies
-		? _replies->computeInboxReadTillFull()
+		? TGHub::HideRead::ReadTill(
+			_history,
+			_repliesRootId,
+			_replies->computeInboxReadTillFull())
 		: MsgId();
 	const auto sublistTill = _sublist
 		? _sublist->computeInboxReadTillFull()
@@ -5647,10 +5659,12 @@ MessagesBarData ChatWidget::listMessagesBar(
 	const auto migratedTill = migrated ? migrated->inboxReadTillId() : MsgId();
 	const auto historyUnread = !_replies
 		&& !_sublist
-		&& (_history->unreadCount() > 0)
+		&& (TGHub::HideRead::Shown(_history, _history->unreadCount()) > 0)
 		&& !_history->amMonoforumAdmin()
 		&& _history->inboxReadTillKnown();
-	const auto historyTill = _history->inboxReadTillId();
+	const auto historyTill = TGHub::HideRead::ReadTill(
+		_history,
+		_history->inboxReadTillId());
 	if (!_replies && !_sublist && !migratedUnread && !historyUnread) {
 		return {};
 	}
