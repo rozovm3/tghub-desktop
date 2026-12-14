@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_app_config.h"
 #include "platform/platform_webauthn.h"
 #include "qr/qr_generate.h"
+#include "tghub/tghub_app_icon.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/effects/radial_animation.h"
 #include "ui/widgets/buttons.h"
@@ -570,10 +571,13 @@ QImage TelegramLogoImage() {
 	{
 		auto p = QPainter(&result);
 		auto hq = PainterHighQualityEnabler(p);
-		p.setBrush(QrActiveColor());
-		p.setPen(Qt::NoPen);
-		p.drawEllipse(QRect(QPoint(), size));
-		st::introQrPlane.paintInCenter(p, QRect(QPoint(), size));
+		// TGHub: our app icon in the circle the Telegram logo took.
+		auto circle = QPainterPath();
+		circle.addEllipse(QRectF(QPoint(), size));
+		p.setClipPath(circle);
+		p.drawImage(
+			QRect(QPoint(), size),
+			TGHub::AppIconImage(TGHub::CurrentAppIcon(), true));
 	}
 	return result;
 }
