@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
 #include "storage/storage_user_photos.h"
+#include "tghub/tghub_ghost.h"
 #include "wallet/wallet_own_card.h"
 #include "wallet/wallet_session.h"
 #include "window/notifications_manager.h"
@@ -614,6 +615,9 @@ void UserData::setNameOrPhone(const QString &newNameOrPhone) {
 
 void UserData::madeAction(TimeId when) {
 	if (isBot() || isServiceUser() || when <= 0) {
+		return;
+	} else if (isSelf() && TGHub::Ghost::HidesOnline(&session())) {
+		// TGHub Ghost Mode: our own status is what the server last said.
 		return;
 	}
 	const auto till = lastseen().onlineTill();
