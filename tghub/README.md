@@ -5,7 +5,6 @@ Unofficial Telegram client based on the official [Telegram Desktop](https://gith
 - Branch `tghub` = the official release commit pinned in [`pins.json`](pins.json) plus TGHub's own commits on top,
   one per feature (`TGHub: …`). Everything TGHub changes: `git log <telegram_commit>..tghub`.
   Our code lives in `Telegram/SourceFiles/tghub/`; upstream files only get small hooks marked `TGHub`.
-- Project notes, feature specs and test plans: [rozovm3/tghub](https://github.com/rozovm3/tghub).
 - New Telegram version: fetch the official tag, `git rebase --onto <new commit> <old commit> tghub`,
   update `pins.json`, keep the old state as a branch (`tghub-7.5.3`).
 
