@@ -10,7 +10,10 @@ Unofficial Telegram client based on the official [Telegram Desktop](https://gith
 
 ## Build (Windows, x64)
 
-Visual Studio 2022 with *Desktop development with C++* (MSVC 14.44, Windows SDK 10.0.26100), Python 3, Git.
+Visual Studio 2022 with *Desktop development with C++* (MSVC 14.44, Windows SDK 10.0.26100) and its
+English language pack (ffmpeg's configure only knows the English compiler banner), Python 3, Git.
+Run the commands from cmd or PowerShell, not Git Bash. About 16 GB of RAM is enough: the build runs
+four compilers at a time (`TGHUB_JOBS` to change it).
 The build folder is the parent of this checkout (dependencies go to `..\ThirdParty` and `..\Libraries`).
 
 1. `api_id` / `api_hash` from my.telegram.org go to `..\TGHubPrivate\api_credentials.txt`
@@ -20,6 +23,7 @@ The build folder is the parent of this checkout (dependencies go to `..\ThirdPar
 
 The build switches off the updater and crash reports (`DESKTOP_APP_DISABLE_AUTOUPDATE`,
 `DESKTOP_APP_DISABLE_CRASH_REPORTS`). The exe contains the api_id/api_hash: don't publish it.
-Data lives in `%APPDATA%\TGHub`, apart from the official app.
+Data (`tdata`, `log.txt`) lives next to `TGHub.exe`, or in `%APPDATA%\TGHub` if that folder is not
+writable, apart from the official app. `-workdir <folder>` puts it elsewhere.
 
 `python tghub\icons.py` renders the app icon into `Telegram/Resources/art` (needs Pillow).
