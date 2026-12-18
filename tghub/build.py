@@ -61,7 +61,8 @@ def vcvars():
         [vswhere, '-products', '*', '-version', '[17.0,18.0)',
          '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
          '-property', 'installationPath'],
-        capture_output=True, text=True).stdout.split()
+        capture_output=True, text=True).stdout.splitlines()
+    paths = [path.strip() for path in paths if path.strip()]
     if not paths:
         fail('Visual Studio 2022 with C++ tools not found.')
     path = os.path.join(
