@@ -76,7 +76,10 @@ def run_in_vs(command, cwd):
     """Runs a cmd.exe command line in the x64 developer environment."""
     full = 'call "%s" -vcvars_ver=%s >nul && %s' % (
         vcvars(), PINS['msvc_toolset'], command)
-    result = subprocess.run(full, shell=True, cwd=cwd)
+    # English compiler output: ffmpeg's configure looks for "Microsoft"
+    # at the start of a line to detect MSVC.
+    env = dict(os.environ, VSLANG='1033')
+    result = subprocess.run(full, shell=True, cwd=cwd, env=env)
     if result.returncode != 0:
         fail('command failed with code %d.' % result.returncode)
 
@@ -122,6 +125,9 @@ def credentials():
 
 
 def prepare():
+    if os.environ.get('MSYSTEM'):
+        # Makefiles call Windows find.exe, Git Bash puts its own first.
+        fail('run it from cmd or PowerShell, not Git Bash or MSYS2.')
     script = os.path.join(REPO, 'Telegram', 'build', 'prepare', 'prepare.py')
     run_in_vs('python "%s" silent' % script, BUILD_PATH)
 
