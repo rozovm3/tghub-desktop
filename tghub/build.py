@@ -74,8 +74,9 @@ def vcvars():
 
 def run_in_vs(command, cwd):
     """Runs a cmd.exe command line in the x64 developer environment."""
-    full = 'call "%s" -vcvars_ver=%s >nul && %s' % (
-        vcvars(), PINS['msvc_toolset'], command)
+    # vcvars64.bat may change the current folder, so go back to cwd.
+    full = 'call "%s" -vcvars_ver=%s >nul && cd /d "%s" && %s' % (
+        vcvars(), PINS['msvc_toolset'], cwd, command)
     # English compiler output: ffmpeg's configure looks for "Microsoft"
     # at the start of a line to detect MSVC.
     env = dict(os.environ, VSLANG='1033')
