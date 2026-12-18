@@ -138,7 +138,9 @@ def configure():
     api_id, api_hash = credentials()
     arguments = ['x64', '-D', 'TDESKTOP_API_ID=' + api_id,
                  '-D', 'TDESKTOP_API_HASH=' + api_hash] + OPTIONS
-    run_in_vs('configure.bat ' + ' '.join(arguments),
+    run_in_vs('call "%s" %s' % (
+        os.path.join(REPO, 'Telegram', 'configure.bat'),
+        ' '.join(arguments)),
               os.path.join(REPO, 'Telegram'))
 
 
