@@ -149,8 +149,11 @@ def build(config='Release'):
         fail('configuration must be Release or Debug.')
     if not os.path.isfile(os.path.join(REPO, 'out', 'CMakeCache.txt')):
         configure()
-    run_in_vs('cmake --build out --config %s --target Telegram --parallel'
-              % config, REPO)
+    # Each compiler takes 1-3 GB with the precompiled header: a few at a
+    # time, or a 16 GB machine runs out of memory (C1060, C3859).
+    jobs = int(os.environ.get('TGHUB_JOBS', '4'))
+    run_in_vs('cmake --build out --config %s --target Telegram'
+              ' -- /m:1 /p:CL_MPCount=%d' % (config, jobs), REPO)
     exe = os.path.join(REPO, 'out', config, 'TGHub.exe')
     if not os.path.isfile(exe):
         fail('build finished but %s is missing.' % exe)
