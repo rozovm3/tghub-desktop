@@ -16,14 +16,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tghub/tghub_app_icon.h"
 #include "tghub/tghub_ghost.h"
 #include "tghub/tghub_lang.h"
+#include "tghub/tghub_saving.h"
+#include "ui/boxes/single_choice_box.h"
+#include "ui/layers/generic_box.h"
 #include "ui/painter.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
+#include "ui/widgets/fields/input_field.h"
 #include "ui/wrap/padding_wrap.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+#include "lang/lang_keys.h"
+#include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
 #include "styles/style_widgets.h"
@@ -396,6 +402,398 @@ void SetupAppIcon(not_null<Ui::VerticalLayout*> container) {
 	Ui::AddDividerText(container, Value(Phrase::AppIconAbout));
 }
 
+// Changes one "Message saving" setting of the account.
+void UpdateSaving(
+		not_null<Main::Session*> session,
+		Fn<void(Saving::Settings&)> change) {
+	auto settings = Saving::Get(session);
+	change(settings);
+	Saving::Set(session, settings);
+}
+
+void FlipFlag(
+		not_null<Main::Session*> session,
+		Saving::Flag flag,
+		bool on) {
+	UpdateSaving(session, [&](Saving::Settings &value) {
+		if (on) {
+			value.flags |= flag;
+		} else {
+			value.flags &= ~Saving::Flags(flag);
+		}
+	});
+}
+
+struct SavingOption {
+	Phrase phrase;
+	Saving::Flag flag;
+};
+
+// A switch that opens the chat types it applies to, as "Ghost Mode" does.
+void AddSavingExpandable(
+		not_null<Ui::VerticalLayout*> container,
+		not_null<Main::Session*> session,
+		not_null<rpl::variable<Saving::Settings>*> settings,
+		Phrase title,
+		const style::icon *icon,
+		Saving::Flag main,
+		std::vector<SavingOption> options) {
+	auto details = rpl::combine(
+		Value(title),
+		settings->value()
+	) | rpl::map([=](const QString &, const Saving::Settings &value) {
+		auto names = QStringList();
+		for (const auto &option : options) {
+			if (value.flags & option.flag) {
+				names.push_back(Text(option.phrase));
+			}
+		}
+		return names.join(u", "_q);
+	});
+	const auto [button, toggle, checkView] = Settings::SetupSplitToggle(
+		container,
+		Value(title),
+		icon,
+		(settings->current().flags & main) != 0,
+		std::move(details));
+
+	const auto wrap = container->add(
+		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+			container,
+			object_ptr<Ui::VerticalLayout>(container)));
+	wrap->toggle(false, anim::type::instant);
+	button->setClickedCallback([=] {
+		wrap->toggle(!wrap->toggled(), anim::type::normal);
+	});
+	toggle->setClickedCallback([=] {
+		FlipFlag(session, main, !(settings->current().flags & main));
+	});
+	settings->value(
+	) | rpl::on_next([=](const Saving::Settings &value) {
+		checkView->setChecked((value.flags & main) != 0, anim::type::normal);
+	}, toggle->lifetime());
+
+	const auto inner = wrap->entity();
+	for (const auto &option : options) {
+		const auto flag = option.flag;
+		const auto checkbox = inner->add(
+			object_ptr<Ui::Checkbox>(
+				inner,
+				Value(option.phrase),
+				(settings->current().flags & flag) != 0,
+				st::settingsCheckbox),
+			st::settingsCheckboxPadding);
+		checkbox->checkedChanges(
+		) | rpl::filter([=](bool checked) {
+			return checked != ((settings->current().flags & flag) != 0);
+		}) | rpl::on_next([=](bool checked) {
+			FlipFlag(session, flag, checked);
+		}, checkbox->lifetime());
+		settings->changes(
+		) | rpl::on_next([=](const Saving::Settings &value) {
+			checkbox->setChecked((value.flags & flag) != 0);
+		}, checkbox->lifetime());
+	}
+}
+
+void AddSavingToggle(
+		not_null<Ui::VerticalLayout*> container,
+		not_null<Main::Session*> session,
+		not_null<rpl::variable<Saving::Settings>*> settings,
+		Phrase title,
+		Saving::Flag flag) {
+	const auto button = container->add(object_ptr<Ui::SettingsButton>(
+		container,
+		Value(title),
+		st::settingsButtonNoIcon));
+	button->toggleOn(settings->value(
+	) | rpl::map([=](const Saving::Settings &value) {
+		return (value.flags & flag) != 0;
+	}));
+	button->toggledChanges(
+	) | rpl::filter([=](bool toggled) {
+		return toggled != ((settings->current().flags & flag) != 0);
+	}) | rpl::on_next([=](bool toggled) {
+		FlipFlag(session, flag, toggled);
+	}, button->lifetime());
+}
+
+[[nodiscard]] std::vector<QString> DeletedLabelChoices() {
+	return {
+		QString::fromUtf8("\xF0\x9F\xA7\xB9"), // Broom.
+		QString::fromUtf8("\xF0\x9F\x97\x91"), // Wastebasket.
+		QString::fromUtf8("\xE2\x9C\x96"), // Heavy multiplication X.
+		// Eye in speech bubble.
+		QString::fromUtf8("\xF0\x9F\x91\x81\xE2\x80\x8D\xF0\x9F\x97\xA8"),
+	};
+}
+
+[[nodiscard]] QString LabelText(const QString &label, Phrase empty) {
+	return label.isEmpty() ? Text(empty) : label;
+}
+
+// "None", the emoji and a field for any other text.
+void DeletedLabelBox(
+		not_null<Ui::GenericBox*> box,
+		not_null<Main::Session*> session) {
+	box->setTitle(Value(Phrase::DeletedLabel));
+	const auto current = Saving::Get(session).deletedLabel;
+	const auto choices = DeletedLabelChoices();
+	const auto custom = int(choices.size()) + 1;
+	const auto selected = current.isEmpty()
+		? 0
+		: ranges::contains(choices, current)
+		? (int(ranges::find(choices, current) - begin(choices)) + 1)
+		: custom;
+	const auto group = std::make_shared<Ui::RadiobuttonGroup>(selected);
+	const auto add = [&](int value, const QString &text) {
+		box->addRow(
+			object_ptr<Ui::Radiobutton>(
+				box,
+				group,
+				value,
+				text,
+				st::defaultBoxCheckbox),
+			st::settingsSendTypePadding);
+	};
+	add(0, Text(Phrase::LabelNone));
+	for (auto i = 0; i != int(choices.size()); ++i) {
+		add(i + 1, choices[i]);
+	}
+	add(custom, Text(Phrase::LabelCustom));
+	const auto field = box->addRow(object_ptr<Ui::InputField>(
+		box,
+		st::defaultInputField,
+		Value(Phrase::LabelCustom),
+		(selected == custom) ? current : QString()));
+	field->changes() | rpl::on_next([=] {
+		group->setValue(custom);
+	}, field->lifetime());
+	box->addButton(tr::lng_settings_save(), [=] {
+		const auto value = group->current();
+		const auto label = (value == 0)
+			? QString()
+			: (value == custom)
+			? field->getLastText().trimmed()
+			: choices[value - 1];
+		UpdateSaving(session, [&](Saving::Settings &now) {
+			now.deletedLabel = label;
+		});
+		box->closeBox();
+	});
+	box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+}
+
+// Any text in place of "edited", empty for Telegram's own.
+void EditedLabelBox(
+		not_null<Ui::GenericBox*> box,
+		not_null<Main::Session*> session) {
+	box->setTitle(Value(Phrase::EditedLabel));
+	const auto field = box->addRow(object_ptr<Ui::InputField>(
+		box,
+		st::defaultInputField,
+		Value(Phrase::LabelDefault),
+		Saving::Get(session).editedLabel));
+	box->setFocusCallback([=] { field->setFocusFast(); });
+	box->addButton(tr::lng_settings_save(), [=] {
+		const auto label = field->getLastText().trimmed();
+		UpdateSaving(session, [&](Saving::Settings &now) {
+			now.editedLabel = label;
+		});
+		box->closeBox();
+	});
+	box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+}
+
+[[nodiscard]] Phrase RetentionPhrase(int days) {
+	switch (days) {
+	case 0: return Phrase::KeepForever;
+	case 365: return Phrase::KeepYear;
+	case 90: return Phrase::KeepMonths;
+	case 30: return Phrase::KeepMonth;
+	case 7: return Phrase::KeepWeek;
+	}
+	return Phrase::KeepForever;
+}
+
+[[nodiscard]] Phrase KindPhrase(Saving::Kind kind) {
+	switch (kind) {
+	case Saving::Kind::Private: return Phrase::ChatsPrivate;
+	case Saving::Kind::Groups: return Phrase::ChatsGroups;
+	case Saving::Kind::Channels: return Phrase::ChatsChannels;
+	}
+	Unexpected("Kind in TGHub::KindPhrase.");
+}
+
+void SetupMessageSaving(
+		not_null<Ui::VerticalLayout*> container,
+		not_null<Window::SessionController*> controller) {
+	using Flag = Saving::Flag;
+	const auto session = &controller->session();
+	const auto settings = container->lifetime().make_state<
+		rpl::variable<Saving::Settings>
+	>(Saving::Value(session));
+
+	Ui::AddSkip(container);
+	AddSavingExpandable(
+		container,
+		session,
+		settings,
+		Phrase::SaveDeleted,
+		&st::menuIconDelete,
+		Flag::Deleted,
+		{
+			{ Phrase::ChatsPrivate, Flag::DeletedPrivate },
+			{ Phrase::ChatsGroups, Flag::DeletedGroups },
+			{ Phrase::ChatsChannels, Flag::DeletedChannels },
+		});
+	AddSavingExpandable(
+		container,
+		session,
+		settings,
+		Phrase::SaveEdits,
+		&st::menuIconEdit,
+		Flag::Edits,
+		{
+			{ Phrase::ChatsPrivate, Flag::EditsPrivate },
+			{ Phrase::ChatsGroups, Flag::EditsGroups },
+			{ Phrase::ChatsChannels, Flag::EditsChannels },
+		});
+	AddSavingExpandable(
+		container,
+		session,
+		settings,
+		Phrase::SaveMedia,
+		&st::menuIconPhoto,
+		Flag::Media,
+		{
+			{ Phrase::ChatsPrivate, Flag::MediaPrivate },
+			{ Phrase::PrivateGroups, Flag::MediaPrivateGroups },
+			{ Phrase::PublicGroups, Flag::MediaPublicGroups },
+			{ Phrase::PrivateChannels, Flag::MediaPrivateChannels },
+			{ Phrase::PublicChannels, Flag::MediaPublicChannels },
+		});
+	Ui::AddSkip(container);
+	Ui::AddDividerText(container, Value(Phrase::SavingAbout));
+
+	Ui::AddSkip(container);
+	AddSavingToggle(
+		container,
+		session,
+		settings,
+		Phrase::SaveFormatting,
+		Flag::Formatting);
+	AddSavingToggle(
+		container,
+		session,
+		settings,
+		Phrase::SaveReactions,
+		Flag::Reactions);
+	AddSavingToggle(
+		container,
+		session,
+		settings,
+		Phrase::SaveInBots,
+		Flag::Bots);
+	Ui::AddSkip(container);
+	Ui::AddDivider(container);
+
+	Ui::AddSkip(container);
+	Settings::AddButtonWithLabel(
+		container,
+		Value(Phrase::DeletedLabel),
+		settings->value() | rpl::map([](const Saving::Settings &value) {
+			return LabelText(value.deletedLabel, Phrase::LabelNone);
+		}),
+		st::settingsButtonNoIcon
+	)->setClickedCallback([=] {
+		controller->show(Box(DeletedLabelBox, session));
+	});
+	Settings::AddButtonWithLabel(
+		container,
+		Value(Phrase::EditedLabel),
+		settings->value() | rpl::map([](const Saving::Settings &value) {
+			return LabelText(value.editedLabel, Phrase::LabelDefault);
+		}),
+		st::settingsButtonNoIcon
+	)->setClickedCallback([=] {
+		controller->show(Box(EditedLabelBox, session));
+	});
+	AddSavingToggle(
+		container,
+		session,
+		settings,
+		Phrase::UseIcons,
+		Flag::Icons);
+	AddSavingToggle(
+		container,
+		session,
+		settings,
+		Phrase::Translucent,
+		Flag::Translucent);
+	Ui::AddSkip(container);
+	Ui::AddDivider(container);
+
+	Ui::AddSkip(container);
+	Ui::AddSubsectionTitle(container, Value(Phrase::KeepSaved));
+	for (const auto kind : Saving::kKinds) {
+		Settings::AddButtonWithLabel(
+			container,
+			Value(KindPhrase(kind)),
+			settings->value() | rpl::map([=](const Saving::Settings &value) {
+				return Text(RetentionPhrase(value.retention(kind)));
+			}),
+			st::settingsButtonNoIcon
+		)->setClickedCallback([=] {
+			const auto choices = std::vector<int>(Saving::kRetentionChoices);
+			auto options = std::vector<QString>();
+			for (const auto days : choices) {
+				options.push_back(Text(RetentionPhrase(days)));
+			}
+			const auto current = settings->current().retention(kind);
+			const auto selected = int(
+				ranges::find(choices, current) - begin(choices));
+			controller->show(Box(SingleChoiceBox, SingleChoiceBoxArgs{
+				.title = Value(Phrase::KeepSaved),
+				.options = options,
+				.initialSelection = std::min(selected, int(choices.size()) - 1),
+				.callback = [=](int index) {
+					UpdateSaving(session, [&](Saving::Settings &now) {
+						now.setRetention(kind, choices[index]);
+					});
+				},
+			}));
+		});
+	}
+	Ui::AddSkip(container);
+	Ui::AddDividerText(container, Value(Phrase::KeepAbout));
+}
+
+// Settings > TGHub > Message saving.
+class MessageSavingSection final
+	: public Settings::Section<MessageSavingSection> {
+public:
+	MessageSavingSection(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller);
+
+	[[nodiscard]] rpl::producer<QString> title() override;
+
+};
+
+MessageSavingSection::MessageSavingSection(
+	QWidget *parent,
+	not_null<Window::SessionController*> controller)
+: Settings::Section<MessageSavingSection>(parent, controller) {
+	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
+	SetupMessageSaving(content, controller);
+	Ui::ResizeFitChild(this, content);
+}
+
+rpl::producer<QString> MessageSavingSection::title() {
+	return Value(Phrase::MessageSaving);
+}
+
 // Settings > TGHub > Ghost Mode.
 class GhostModeSection final : public Settings::Section<GhostModeSection> {
 public:
@@ -458,6 +856,15 @@ TGHubSection::TGHubSection(
 		{ &st::menuIconStealth }
 	)->setClickedCallback([=] {
 		showOther(GhostModeSection::Id());
+	});
+	Settings::AddButtonWithLabel(
+		content,
+		Value(Phrase::MessageSaving),
+		rpl::single(QString()),
+		st::settingsButton,
+		{ &st::menuIconDelete }
+	)->setClickedCallback([=] {
+		showOther(MessageSavingSection::Id());
 	});
 	Ui::AddSkip(content);
 	Ui::AddDivider(content);

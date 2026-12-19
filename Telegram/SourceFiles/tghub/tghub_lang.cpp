@@ -138,6 +138,178 @@ QString Text(Phrase phrase) {
 		return pick(
 			"Неофициальный клиент Telegram на основе {api}.",
 			"Unofficial Telegram client based on the {api}.");
+	case Phrase::MessageSaving:
+		return pick(
+			"Сохранение сообщений",
+			"Message saving");
+	case Phrase::SaveDeleted:
+		return pick(
+			"Сохранять удалённые сообщения",
+			"Save deleted messages");
+	case Phrase::SaveEdits:
+		return pick(
+			"Сохранять историю изменений",
+			"Save edit history");
+	case Phrase::SaveMedia:
+		return pick(
+			"Сохранять медиа",
+			"Save media");
+	case Phrase::ChatsPrivate:
+		return pick(
+			"Личные чаты",
+			"Private chats");
+	case Phrase::ChatsGroups:
+		return pick(
+			"Группы",
+			"Groups");
+	case Phrase::ChatsChannels:
+		return pick(
+			"Каналы",
+			"Channels");
+	case Phrase::PrivateGroups:
+		return pick(
+			"Частные группы",
+			"Private groups");
+	case Phrase::PublicGroups:
+		return pick(
+			"Публичные группы",
+			"Public groups");
+	case Phrase::PrivateChannels:
+		return pick(
+			"Частные каналы",
+			"Private channels");
+	case Phrase::PublicChannels:
+		return pick(
+			"Публичные каналы",
+			"Public channels");
+	case Phrase::SavingAbout:
+		return pick(
+			"Удалённые сообщения остаются в чате с меткой, прежние версии изменённых — в меню сообщения. Медиа копируется, только если файл уже был скачан. Всё хранится зашифрованным в папке аккаунта на этом компьютере и удаляется при выходе из аккаунта.",
+			"Deleted messages stay in the chat with a label, earlier versions of edited ones are in the message menu. Media is copied only if the file was already downloaded. Everything is kept encrypted in the account folder on this computer and is removed when you log out.");
+	case Phrase::SaveFormatting:
+		return pick(
+			"Сохранять форматирование",
+			"Save formatting");
+	case Phrase::SaveReactions:
+		return pick(
+			"Сохранять реакции",
+			"Save reactions");
+	case Phrase::SaveInBots:
+		return pick(
+			"Сохранять в чатах с ботами",
+			"Save in chats with bots");
+	case Phrase::DeletedLabel:
+		return pick(
+			"Метка удалённых",
+			"Deleted label");
+	case Phrase::EditedLabel:
+		return pick(
+			"Метка изменённых",
+			"Edited label");
+	case Phrase::LabelNone:
+		return pick(
+			"Нет",
+			"None");
+	case Phrase::LabelCustom:
+		return pick(
+			"Свой текст",
+			"Custom text");
+	case Phrase::LabelDefault:
+		return pick(
+			"Как в Telegram",
+			"As in Telegram");
+	case Phrase::UseIcons:
+		return pick(
+			"Иконки вместо меток",
+			"Icons instead of labels");
+	case Phrase::Translucent:
+		return pick(
+			"Полупрозрачные удалённые",
+			"Translucent deleted messages");
+	case Phrase::KeepSaved:
+		return pick(
+			"Хранить сохранённое",
+			"Keep saved messages");
+	case Phrase::KeepForever:
+		return pick(
+			"Всегда",
+			"Forever");
+	case Phrase::KeepYear:
+		return pick(
+			"1 год",
+			"1 year");
+	case Phrase::KeepMonths:
+		return pick(
+			"3 месяца",
+			"3 months");
+	case Phrase::KeepMonth:
+		return pick(
+			"1 месяц",
+			"1 month");
+	case Phrase::KeepWeek:
+		return pick(
+			"1 неделя",
+			"1 week");
+	case Phrase::KeepAbout:
+		return pick(
+			"Срок считается с момента удаления или изменения сообщения. Старше срока сохранённое удаляется само.",
+			"The period counts from when the message was deleted or edited. Anything older is removed by itself.");
+	case Phrase::Deleted:
+		return pick(
+			"удалено",
+			"deleted");
+	case Phrase::Burned:
+		return pick(
+			"сгорело",
+			"burned");
+	case Phrase::EditHistory:
+		return pick(
+			"История изменений",
+			"Edit history");
+	case Phrase::KeepForMe:
+		return pick(
+			"Оставить у себя",
+			"Keep for me");
+	case Phrase::DeletedMessages:
+		return pick(
+			"Удалённые сообщения",
+			"Deleted messages");
+	case Phrase::ClearDeleted:
+		return pick(
+			"Очистить удалённые в этом чате",
+			"Clear deleted in this chat");
+	case Phrase::ClearDeletedSure:
+		return pick(
+			"Удалить все сохранённые удалённые сообщения этого чата? На сервер ничего не уйдёт.",
+			"Remove all saved deleted messages of this chat? Nothing is sent to the server.");
+	case Phrase::NoDeleted:
+		return pick(
+			"В этом чате нет сохранённых удалённых сообщений.",
+			"No saved deleted messages in this chat.");
+	case Phrase::VersionReceived:
+		return pick(
+			"Получено {date}",
+			"Received {date}");
+	case Phrase::CurrentVersion:
+		return pick(
+			"Сейчас",
+			"Now");
+	case Phrase::MarkViewed:
+		return pick(
+			"Отметить просмотренным",
+			"Mark as viewed");
+	case Phrase::MediaRemoved:
+		return pick(
+			"медиа удалено из сохранённого",
+			"media removed from saved");
+	case Phrase::Search:
+		return pick(
+			"Поиск",
+			"Search");
+	case Phrase::StorageUsage:
+		return pick(
+			"Использование памяти",
+			"Storage usage");
 	}
 	Unexpected("Phrase in TGHub::Text.");
 }

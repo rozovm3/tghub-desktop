@@ -2954,6 +2954,8 @@ PRIVATE
     tghub/tghub_lang.h
     tghub/tghub_menus.cpp
     tghub/tghub_menus.h
+    tghub/tghub_saving.cpp
+    tghub/tghub_saving.h
     tghub/tghub_settings.cpp
     tghub/tghub_settings.h
     tghub/tghub_stories.cpp
