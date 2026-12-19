@@ -425,7 +425,8 @@ QImage *PeerData::userpicCloudImage(Ui::PeerUserpicView &view) const {
 		_userpicEmpty = nullptr;
 		return image;
 	} else if (isNotificationsUser()) {
-		static auto result = Window::LogoNoMargin().scaledToWidth(
+		// TGHub: Telegram's own chat keeps Telegram's logo, not the app icon.
+		static auto result = QImage(u":/gui/art/telegram_service_userpic.png"_q).scaledToWidth(
 			kUserpicSize,
 			Qt::SmoothTransformation);
 		return &result;
