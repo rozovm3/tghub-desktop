@@ -288,10 +288,20 @@ bool HoldsAutoRead(not_null<HistoryItem*> item) {
 	return true;
 }
 
+namespace {
+
+// "Read on interaction" is off while "Use scheduled messages" is on: both
+// may still be on from an older version.
+[[nodiscard]] bool ReadsAfterAction(const Settings &settings) {
+	return settings.readAfterAction && !settings.useScheduledMessages;
+}
+
+} // namespace
+
 bool HoldsReadOnSend(not_null<History*> history) {
 	const auto settings = Get(&history->session());
 	return (settings.options & Option::DontReadMessages)
-		&& !settings.readAfterAction;
+		&& !ReadsAfterAction(settings);
 }
 
 void AfterSent(not_null<Main::Session*> session) {
@@ -302,7 +312,7 @@ void AfterReaction(not_null<HistoryItem*> item) {
 	const auto history = item->history();
 	const auto settings = Get(&history->session());
 	if ((settings.options & Option::DontReadMessages)
-		&& settings.readAfterAction) {
+		&& ReadsAfterAction(settings)) {
 		// What ApiWrap::sendAction reads when a message is sent.
 		const auto sublist = item->savedSublist();
 		if (const auto topic = item->topic()) {

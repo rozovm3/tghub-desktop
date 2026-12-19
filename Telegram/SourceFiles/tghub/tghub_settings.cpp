@@ -69,13 +69,15 @@ void Update(
 }
 
 // A switch row for one of the yes / no settings, with its explanation.
+// Turning it on turns "exclusive", if given, off.
 void AddToggle(
 		not_null<Ui::VerticalLayout*> container,
 		not_null<Main::Session*> session,
 		not_null<rpl::variable<Ghost::Settings>*> settings,
 		Phrase title,
 		Phrase about,
-		bool Ghost::Settings::*field) {
+		bool Ghost::Settings::*field,
+		bool Ghost::Settings::*exclusive = nullptr) {
 	Ui::AddSkip(container);
 	const auto button = container->add(object_ptr<Ui::SettingsButton>(
 		container,
@@ -91,6 +93,9 @@ void AddToggle(
 	}) | rpl::on_next([=](bool toggled) {
 		Update(session, [&](Ghost::Settings &value) {
 			value.*field = toggled;
+			if (toggled && exclusive) {
+				value.*exclusive = false;
+			}
 		});
 	}, button->lifetime());
 	Ui::AddSkip(container);
@@ -210,14 +215,18 @@ void SetupGhostMode(
 		settings,
 		Phrase::ReadAfterAction,
 		Phrase::ReadAfterActionAbout,
-		&Ghost::Settings::readAfterAction);
+		&Ghost::Settings::readAfterAction,
+		// As in AyuGram: reading the chat at the moment of sending would
+		// show what the delay hides.
+		&Ghost::Settings::useScheduledMessages);
 	AddToggle(
 		container,
 		session,
 		settings,
 		Phrase::UseScheduledMessages,
 		Phrase::UseScheduledMessagesAbout,
-		&Ghost::Settings::useScheduledMessages);
+		&Ghost::Settings::useScheduledMessages,
+		&Ghost::Settings::readAfterAction);
 
 	using Ghost::SendWithoutSound;
 	Ui::AddSkip(container);
