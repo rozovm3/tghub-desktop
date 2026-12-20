@@ -706,8 +706,25 @@ void SetupMessageSaving(
 	Ui::AddDivider(container);
 
 	Ui::AddSkip(container);
-	Settings::AddButtonWithLabel(
+	AddSavingToggle(
 		container,
+		session,
+		settings,
+		Phrase::UseIcons,
+		Flag::Icons);
+
+	// The labels show without the icons only.
+	const auto labels = container->add(
+		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+			container,
+			object_ptr<Ui::VerticalLayout>(container)));
+	labels->toggleOn(settings->value(
+	) | rpl::map([](const Saving::Settings &value) {
+		return !(value.flags & Flag::Icons);
+	}));
+	labels->finishAnimating();
+	Settings::AddButtonWithLabel(
+		labels->entity(),
 		Value(Phrase::DeletedLabel),
 		settings->value() | rpl::map([](const Saving::Settings &value) {
 			return LabelText(value.deletedLabel, Phrase::LabelNone);
@@ -717,7 +734,7 @@ void SetupMessageSaving(
 		controller->show(Box(DeletedLabelBox, session));
 	});
 	Settings::AddButtonWithLabel(
-		container,
+		labels->entity(),
 		Value(Phrase::EditedLabel),
 		settings->value() | rpl::map([](const Saving::Settings &value) {
 			return LabelText(value.editedLabel, Phrase::LabelDefault);
@@ -726,12 +743,6 @@ void SetupMessageSaving(
 	)->setClickedCallback([=] {
 		controller->show(Box(EditedLabelBox, session));
 	});
-	AddSavingToggle(
-		container,
-		session,
-		settings,
-		Phrase::UseIcons,
-		Flag::Icons);
 	AddSavingToggle(
 		container,
 		session,

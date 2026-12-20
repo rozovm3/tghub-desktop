@@ -2397,21 +2397,33 @@ void ShowDeleted(
 	not_null<Window::SessionController*> controller,
 	not_null<PeerData*> peer);
 
+// "Icons instead of labels" (as AyuGram Desktop): a pencil for edited in
+// every chat, a wastebasket for deleted. Without them the labels of the
+// settings. Burnt self-destructing media always has the fire.
+[[nodiscard]] bool UsesIcons(const Saving::Settings &settings) {
+	return (settings.flags & Saving::Flag::Icons) != 0;
+}
+
+[[nodiscard]] QString EditedIcon() {
+	return QString::fromUtf8("\xE2\x9C\x8F\xEF\xB8\x8F"); // Pencil.
+}
+
+[[nodiscard]] QString BurnedIcon() {
+	return QString::fromUtf8("\xF0\x9F\x94\xA5"); // Fire.
+}
+
 [[nodiscard]] QString DeletedLabel(const Saving::Settings &settings) {
-	const auto &label = settings.deletedLabel;
-	if (label.isEmpty()) {
-		return QString();
-	} else if (settings.flags & Saving::Flag::Icons) {
-		return label;
-	}
-	const auto emoji = {
-		QString::fromUtf8("\xF0\x9F\xA7\xB9"),
-		QString::fromUtf8("\xF0\x9F\x97\x91"),
-		QString::fromUtf8("\xE2\x9C\x96"),
-		QString::fromUtf8(
-			"\xF0\x9F\x91\x81\xE2\x80\x8D\xF0\x9F\x97\xA8"),
-	};
-	return ranges::contains(emoji, label) ? Text(Phrase::Deleted) : label;
+	return UsesIcons(settings)
+		? QString::fromUtf8("\xF0\x9F\x97\x91\xEF\xB8\x8F") // Wastebasket.
+		: settings.deletedLabel;
+}
+
+[[nodiscard]] QString EditedLabel(const Saving::Settings &settings) {
+	return UsesIcons(settings)
+		? EditedIcon()
+		: settings.editedLabel.isEmpty()
+		? tr::lng_edited(tr::now)
+		: settings.editedLabel;
 }
 
 } // namespace
@@ -2510,21 +2522,20 @@ QString DateLabel(not_null<const HistoryItem*> item, bool edited) {
 		return QString();
 	}
 	const auto &settings = state->settings();
-	const auto editedLabel = settings.editedLabel.isEmpty()
-		? tr::lng_edited(tr::now)
-		: settings.editedLabel;
-	const auto icons = (settings.flags & Saving::Flag::Icons) != 0;
-	const auto burnedLabel = icons
-		? QString::fromUtf8("\xF0\x9F\x94\xA5") // Fire.
-		: Text(Phrase::Burned);
+	const auto editedLabel = EditedLabel(settings);
+	const auto burnedLabel = BurnedIcon();
 	auto result = QStringList();
 	if (!state->copy(item)) {
-		if (edited && !settings.editedLabel.isEmpty()) {
-			result.push_back(settings.editedLabel);
-		} else if (edited && HoldsSelfDestruct(item)) {
+		const auto burned = HoldsSelfDestruct(item)
+			&& !item->isUnreadMedia();
+		// Telegram's own "edited" stays unless it is changed or joined.
+		if (edited
+			&& (UsesIcons(settings)
+				|| !settings.editedLabel.isEmpty()
+				|| burned)) {
 			result.push_back(editedLabel);
 		}
-		if (HoldsSelfDestruct(item) && !item->isUnreadMedia()) {
+		if (burned) {
 			result.push_back(burnedLabel);
 		}
 		return result.join(QChar(' '));
