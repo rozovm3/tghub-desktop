@@ -10,10 +10,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer.h"
 #include "base/weak_ptr.h"
 #include "base/unixtime.h"
+#include "chat_helpers/compose/compose_show.h"
 #include "core/application.h"
+#include "core/click_handler_types.h"
 #include "core/version.h"
 #include "data/data_channel.h"
 #include "data/data_document.h"
+#include "data/data_forum_topic.h"
+#include "data/data_message_reaction_id.h"
 #include "data/data_media_types.h"
 #include "data/data_peer.h"
 #include "data/data_photo.h"
@@ -22,11 +26,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/history_item_components.h"
 #include "history/history_item_edition.h"
+#include "history/admin_log/history_admin_log_item.h"
+#include "history/view/history_view_cursor_state.h"
+#include "history/view/history_view_element.h"
 #include "lang/lang_keys.h"
 #include "apiwrap.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "media/streaming/media_streaming_loader.h"
+#include "data/data_document_media.h"
 #include "storage/details/storage_file_utilities.h"
 #include "storage/file_download.h"
 #include "storage/storage_databases.h"
@@ -36,8 +45,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tghub/tghub_lang.h"
 #include "tghub/tghub_saving.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/chat/chat_style.h"
+#include "ui/chat/chat_theme.h"
 #include "ui/layers/generic_box.h"
 #include "ui/layers/show.h"
+#include "ui/painter.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
@@ -47,11 +59,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/vertical_list.h"
 #include "ui/wrap/vertical_layout.h"
+#include "window/section_widget.h"
 #include "window/window_session_controller.h"
 #include "styles/style_boxes.h"
+#include "styles/style_chat.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QClipboard>
 
@@ -63,7 +79,7 @@ namespace {
 
 const auto kIndexName = u"index"_q;
 constexpr auto kIndexVersion = quint32(1);
-constexpr auto kChatVersion = quint32(2);
+constexpr auto kChatVersion = quint32(3);
 constexpr auto kSaveDelay = crl::time(1000);
 constexpr auto kTranslucentOpacity = 0.5;
 constexpr auto kCleanupDelay = crl::time(10 * 1000);
@@ -71,6 +87,9 @@ constexpr auto kCleanupPeriod = crl::time(24 * 60 * 60 * 1000);
 // Clearing the history on the server comes back as a channel update.
 constexpr auto kClearedSuppress = TimeId(60);
 constexpr auto kDeletedListLimit = 200;
+constexpr auto kFileChunk = int64(64) * Media::Streaming::Loader::kPartSize;
+constexpr auto kStreamedSlice = int64(64) * Media::Streaming::Loader::kPartSize;
+constexpr auto kChunkTag = uint64(0x5447480000000000ULL);
 // Copies of one album share a group of their own, apart from the rest
 // of the album that is still there.
 constexpr auto kGroupSalt = uint64(0x5447487542000000ULL);
@@ -88,15 +107,52 @@ enum RecordFlag : quint32 {
 	MediaRemoved = (1U << 3),
 };
 
+// Where the bytes go back to: the cache, the cache of streamed files, or
+// nowhere, read on demand as chunks of a downloaded file.
+enum class StoredIn : quint32 {
+	Cache,
+	BigCache,
+	File,
+};
+
 struct Stored {
 	Storage::Cache::Key key;
 	int64 size = 0;
+	StoredIn in = StoredIn::Cache;
+	UsageKind kind = UsageKind::Text;
+	TimeId version = 0; // Version::replaced, zero for the message itself.
+};
+
+struct SavedReaction {
+	QString emoji;
+	DocumentId custom = 0;
+	int count = 0;
+};
+
+struct Forward {
+	PeerId sender = 0;
+	QString senderName;
+	TimeId date = 0;
+	MsgId originalId = 0;
+	QString postAuthor;
+	QString psaType;
+	PeerId savedFromPeer = 0;
+	MsgId savedFromMsgId = 0;
+	PeerId savedFromSender = 0;
+	QString savedFromName;
+	TimeId savedDate = 0;
+	bool savedOut = false;
+	bool imported = false;
 };
 
 struct Version {
 	TextWithEntities text;
 	TimeId date = 0;
 	TimeId replaced = 0;
+	QByteArray media;
+	UsageKind kind = UsageKind::Text;
+	bool mediaRemoved = false;
+	std::vector<SavedReaction> reactions;
 };
 
 struct Record {
@@ -115,6 +171,8 @@ struct Record {
 	std::vector<Version> versions;
 	UsageKind kind = UsageKind::Text;
 	std::vector<Stored> stored;
+	std::vector<SavedReaction> reactions;
+	std::optional<Forward> forward;
 };
 
 struct Chat {
@@ -273,6 +331,105 @@ struct ReadMedia {
 	return {};
 }
 
+void WriteReactions(
+		QDataStream &stream,
+		const std::vector<SavedReaction> &reactions) {
+	stream << quint32(reactions.size());
+	for (const auto &reaction : reactions) {
+		stream
+			<< reaction.emoji
+			<< quint64(reaction.custom)
+			<< qint32(reaction.count);
+	}
+}
+
+[[nodiscard]] std::vector<SavedReaction> ReadReactions(QDataStream &stream) {
+	auto result = std::vector<SavedReaction>();
+	auto count = quint32();
+	stream >> count;
+	for (auto i = quint32(); i != count; ++i) {
+		auto emoji = QString();
+		auto custom = quint64();
+		auto value = qint32();
+		stream >> emoji >> custom >> value;
+		if (stream.status() != QDataStream::Ok) {
+			return {};
+		}
+		result.push_back({ emoji, DocumentId(custom), int(value) });
+	}
+	return result;
+}
+
+void WriteForward(QDataStream &stream, const std::optional<Forward> &forward) {
+	stream << qint32(forward ? 1 : 0);
+	if (!forward) {
+		return;
+	}
+	stream
+		<< quint64(SerializePeerId(forward->sender))
+		<< forward->senderName
+		<< qint32(forward->date)
+		<< qint64(forward->originalId.bare)
+		<< forward->postAuthor
+		<< forward->psaType
+		<< quint64(SerializePeerId(forward->savedFromPeer))
+		<< qint64(forward->savedFromMsgId.bare)
+		<< quint64(SerializePeerId(forward->savedFromSender))
+		<< forward->savedFromName
+		<< qint32(forward->savedDate)
+		<< qint32(forward->savedOut ? 1 : 0)
+		<< qint32(forward->imported ? 1 : 0);
+}
+
+[[nodiscard]] std::optional<Forward> ReadForward(QDataStream &stream) {
+	auto has = qint32();
+	stream >> has;
+	if (!has) {
+		return std::nullopt;
+	}
+	auto result = Forward();
+	auto sender = quint64();
+	auto date = qint32();
+	auto originalId = qint64();
+	auto savedFromPeer = quint64();
+	auto savedFromMsgId = qint64();
+	auto savedFromSender = quint64();
+	auto savedDate = qint32();
+	auto savedOut = qint32();
+	auto imported = qint32();
+	stream
+		>> sender
+		>> result.senderName
+		>> date
+		>> originalId
+		>> result.postAuthor
+		>> result.psaType
+		>> savedFromPeer
+		>> savedFromMsgId
+		>> savedFromSender
+		>> result.savedFromName
+		>> savedDate
+		>> savedOut
+		>> imported;
+	if (stream.status() != QDataStream::Ok) {
+		return std::nullopt;
+	}
+	result.sender = DeserializePeerId(sender);
+	result.date = date;
+	result.originalId = originalId;
+	result.savedFromPeer = DeserializePeerId(savedFromPeer);
+	result.savedFromMsgId = savedFromMsgId;
+	result.savedFromSender = DeserializePeerId(savedFromSender);
+	result.savedDate = savedDate;
+	result.savedOut = (savedOut != 0);
+	result.imported = (imported != 0);
+	return result;
+}
+
+[[nodiscard]] UsageKind ReadKind(quint32 kind) {
+	return (kind < kUsageKindCount) ? UsageKind(kind) : UsageKind::File;
+}
+
 void WriteRecord(QDataStream &stream, const Record &record) {
 	stream
 		<< qint64(record.id.bare)
@@ -291,15 +448,26 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 		<< quint32(record.versions.size());
 	for (const auto &version : record.versions) {
 		WriteText(stream, version.text);
-		stream << qint32(version.date) << qint32(version.replaced);
+		stream
+			<< qint32(version.date)
+			<< qint32(version.replaced)
+			<< version.media
+			<< quint32(version.kind)
+			<< qint32(version.mediaRemoved ? 1 : 0);
+		WriteReactions(stream, version.reactions);
 	}
 	stream << quint32(record.kind) << quint32(record.stored.size());
 	for (const auto &stored : record.stored) {
 		stream
 			<< quint64(stored.key.high)
 			<< quint64(stored.key.low)
-			<< qint64(stored.size);
+			<< qint64(stored.size)
+			<< quint32(stored.in)
+			<< quint32(stored.kind)
+			<< qint32(stored.version);
 	}
+	WriteReactions(stream, record.reactions);
+	WriteForward(stream, record.forward);
 }
 
 [[nodiscard]] std::optional<Record> ReadRecord(
@@ -333,6 +501,14 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 		auto versionDate = qint32();
 		auto replaced = qint32();
 		stream >> versionDate >> replaced;
+		if (version > 2) {
+			auto kind = quint32();
+			auto removed = qint32();
+			stream >> entry.media >> kind >> removed;
+			entry.kind = ReadKind(kind);
+			entry.mediaRemoved = (removed != 0);
+			entry.reactions = ReadReactions(stream);
+		}
 		if (stream.status() != QDataStream::Ok) {
 			return std::nullopt;
 		}
@@ -349,14 +525,36 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 			auto low = quint64();
 			auto size = qint64();
 			stream >> high >> low >> size;
-			result.stored.push_back({ { high, low }, size });
+			auto entry = Stored{ .key = { high, low }, .size = size };
+			if (version > 2) {
+				auto in = quint32();
+				auto storedKind = quint32();
+				auto storedVersion = qint32();
+				stream >> in >> storedKind >> storedVersion;
+				entry.in = (in <= quint32(StoredIn::File))
+					? StoredIn(in)
+					: StoredIn::Cache;
+				entry.kind = ReadKind(storedKind);
+				entry.version = storedVersion;
+			}
+			result.stored.push_back(entry);
 		}
 		if (stream.status() != QDataStream::Ok) {
 			return std::nullopt;
 		}
-		result.kind = (kind < kUsageKindCount)
-			? UsageKind(kind)
-			: UsageKind::File;
+		result.kind = ReadKind(kind);
+		if (version < 3) {
+			for (auto &entry : result.stored) {
+				entry.kind = result.kind;
+			}
+		}
+	}
+	if (version > 2) {
+		result.reactions = ReadReactions(stream);
+		result.forward = ReadForward(stream);
+		if (stream.status() != QDataStream::Ok) {
+			return std::nullopt;
+		}
 	}
 	result.id = id;
 	result.date = date;
@@ -487,6 +685,289 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 	});
 }
 
+struct FileCopy {
+	PeerId peer = 0;
+	MsgId id = 0;
+	DocumentId document = 0;
+	QString path;
+	int64 size = 0;
+	UsageKind kind = UsageKind::File;
+	TimeId version = 0;
+};
+
+[[nodiscard]] Storage::Cache::Key ChunkKey(DocumentId document, int index) {
+	return { kChunkTag | uint64(index), uint64(document) };
+}
+
+// The downloaded file of a document, if it is there and whole.
+[[nodiscard]] QString LocalFile(not_null<DocumentData*> document) {
+	const auto &location = document->location(true);
+	if (location.isEmpty() || !location.accessEnable()) {
+		return QString();
+	}
+	const auto path = location.name();
+	location.accessDisable();
+	return (QFileInfo(path).size() == document->size) ? path : QString();
+}
+
+[[nodiscard]] TextWithEntities WithMediaRemoved(TextWithEntities text) {
+	auto result = TextWithEntities{ Text(Phrase::MediaRemoved) };
+	result.entities.push_back(
+		EntityInText(EntityType::Italic, 0, result.text.size()));
+	if (!text.text.isEmpty()) {
+		result.append(u"\n"_q).append(std::move(text));
+	}
+	return result;
+}
+
+[[nodiscard]] std::vector<SavedReaction> SaveReactions(
+		not_null<const HistoryItem*> item) {
+	auto result = std::vector<SavedReaction>();
+	for (const auto &reaction : item->reactions()) {
+		if (reaction.id.paid() || !reaction.count) {
+			continue;
+		}
+		result.push_back({
+			.emoji = reaction.id.emoji(),
+			.custom = reaction.id.custom(),
+			.count = reaction.count,
+		});
+	}
+	return result;
+}
+
+[[nodiscard]] std::optional<Forward> SaveForward(
+		not_null<const HistoryItem*> item) {
+	const auto forwarded = item->Get<HistoryMessageForwarded>();
+	if (!forwarded || forwarded->story) {
+		return std::nullopt;
+	}
+	const auto sender = forwarded->originalSender;
+	const auto savedFromSender = forwarded->savedFromSender;
+	return Forward{
+		.sender = sender ? sender->id : PeerId(),
+		.senderName = (sender
+			? sender->name()
+			: forwarded->originalHiddenSenderInfo
+			? forwarded->originalHiddenSenderInfo->name
+			: QString()),
+		.date = forwarded->originalDate,
+		.originalId = forwarded->originalId,
+		.postAuthor = forwarded->originalPostAuthor,
+		.psaType = forwarded->psaType,
+		.savedFromPeer = (forwarded->savedFromPeer
+			? forwarded->savedFromPeer->id
+			: PeerId()),
+		.savedFromMsgId = forwarded->savedFromMsgId,
+		.savedFromSender = savedFromSender ? savedFromSender->id : PeerId(),
+		.savedFromName = (savedFromSender
+			? savedFromSender->name()
+			: forwarded->savedFromHiddenSenderInfo
+			? forwarded->savedFromHiddenSenderInfo->name
+			: QString()),
+		.savedDate = forwarded->savedFromDate,
+		.savedOut = forwarded->savedFromOutgoing,
+		.imported = forwarded->imported,
+	};
+}
+
+// A peer we can't show by its id after a restart goes by its saved name.
+[[nodiscard]] bool KnownPeer(not_null<Main::Session*> session, PeerId id) {
+	const auto peer = id ? session->data().peerLoaded(id) : nullptr;
+	return peer && peer->isLoaded();
+}
+
+[[nodiscard]] MTPMessageFwdHeader ForwardToMTP(
+		not_null<Main::Session*> session,
+		const Forward &forward) {
+	using Flag = MTPDmessageFwdHeader::Flag;
+	const auto byId = KnownPeer(session, forward.sender);
+	const auto savedById = KnownPeer(session, forward.savedFromSender);
+	const auto flags = (byId
+			? Flag::f_from_id
+			: forward.senderName.isEmpty()
+			? Flag()
+			: Flag::f_from_name)
+		| (forward.originalId ? Flag::f_channel_post : Flag())
+		| (forward.postAuthor.isEmpty() ? Flag() : Flag::f_post_author)
+		| (forward.psaType.isEmpty() ? Flag() : Flag::f_psa_type)
+		| ((forward.savedFromPeer && forward.savedFromMsgId)
+			? (Flag::f_saved_from_peer | Flag::f_saved_from_msg_id)
+			: Flag())
+		| (savedById
+			? Flag::f_saved_from_id
+			: forward.savedFromName.isEmpty()
+			? Flag()
+			: Flag::f_saved_from_name)
+		| (forward.savedDate ? Flag::f_saved_date : Flag())
+		| (forward.savedOut ? Flag::f_saved_out : Flag())
+		| (forward.imported ? Flag::f_imported : Flag());
+	return MTP_messageFwdHeader(
+		MTP_flags(flags),
+		byId ? peerToMTP(forward.sender) : MTPPeer(),
+		MTP_string(forward.senderName),
+		MTP_int(forward.date),
+		MTP_int(int32(forward.originalId.bare)),
+		MTP_string(forward.postAuthor),
+		forward.savedFromPeer ? peerToMTP(forward.savedFromPeer) : MTPPeer(),
+		MTP_int(int32(forward.savedFromMsgId.bare)),
+		savedById ? peerToMTP(forward.savedFromSender) : MTPPeer(),
+		MTP_string(forward.savedFromName),
+		MTP_int(forward.savedDate),
+		MTP_string(forward.psaType));
+}
+
+[[nodiscard]] MTPMessageReactions ReactionsToMTP(
+		const std::vector<SavedReaction> &reactions) {
+	auto results = QVector<MTPReactionCount>();
+	for (const auto &reaction : reactions) {
+		const auto id = reaction.custom
+			? Data::ReactionId{ reaction.custom }
+			: Data::ReactionId{ reaction.emoji };
+		results.push_back(MTP_reactionCount(
+			MTP_flags(0),
+			MTPint(), // chosen_order
+			Data::ReactionToMTP(id),
+			MTP_int(reaction.count)));
+	}
+	return MTP_messageReactions(
+		MTP_flags(0),
+		MTP_vector<MTPReactionCount>(std::move(results)),
+		MTPVector<MTPMessagePeerReaction>(),
+		MTPVector<MTPMessageReactor>());
+}
+
+[[nodiscard]] MTPMessageReplyHeader ReplyToMTP(const Record &record) {
+	using Flag = MTPDmessageReplyHeader::Flag;
+	const auto topic = record.topicRootId;
+	const auto inTopic = topic && (topic != MsgId(Data::ForumTopic::kGeneralId));
+	const auto to = record.replyTo
+		? record.replyTo
+		: inTopic
+		? topic
+		: MsgId();
+	if (!to) {
+		return MTPMessageReplyHeader();
+	}
+	const auto top = (inTopic && to != topic) ? topic : MsgId();
+	return MTP_messageReplyHeader(
+		MTP_flags(Flag::f_reply_to_msg_id
+			| (top ? Flag::f_reply_to_top_id : Flag())
+			| (inTopic ? Flag::f_forum_topic : Flag())),
+		MTP_int(int32(to.bare)),
+		MTPPeer(), // reply_to_peer_id
+		MTPMessageFwdHeader(), // reply_from
+		MTPMessageMedia(), // reply_media
+		MTP_int(int32(top.bare)),
+		MTPstring(), // quote_text
+		MTPVector<MTPMessageEntity>(), // quote_entities
+		MTPint(), // quote_offset
+		MTPint(), // todo_item_id
+		MTPbytes(), // poll_option
+		MTPVector<MTPRichText>()); // quote_rich
+}
+
+struct ItemDescriptor {
+	MsgId id = 0;
+	MessageFlags localFlags = 0;
+	const Record *record = nullptr;
+	TimeId date = 0;
+	TextWithEntities text;
+	PhotoData *photo = nullptr;
+	DocumentData *document = nullptr;
+	const std::vector<SavedReaction> *reactions = nullptr;
+	bool grouped = false;
+};
+
+// The message as the server would send it, so that the forward header,
+// reply and reactions come out the same as on the original.
+[[nodiscard]] not_null<HistoryItem*> MakeItem(
+		not_null<History*> history,
+		ItemDescriptor &&descriptor) {
+	const auto &record = *descriptor.record;
+	const auto session = &history->session();
+	const auto peer = history->peer;
+	const auto reactions = (descriptor.reactions
+		&& !descriptor.reactions->empty()
+		&& !peer->isSelf())
+		? descriptor.reactions
+		: nullptr;
+	const auto reply = ReplyToMTP(record);
+	const auto groupedId = (descriptor.grouped && record.groupedId)
+		? (record.groupedId ^ kGroupSalt)
+		: uint64();
+	using Flag = MTPDmessage::Flag;
+	const auto flags = Flag::f_from_id
+		| ((record.flags & RecordFlag::Out) ? Flag::f_out : Flag())
+		| ((record.flags & RecordFlag::Post) ? Flag::f_post : Flag())
+		| (record.postAuthor.isEmpty() ? Flag() : Flag::f_post_author)
+		| (groupedId ? Flag::f_grouped_id : Flag())
+		| ((reply.type() == mtpc_messageReplyHeader)
+			? Flag::f_reply_to
+			: Flag())
+		| (record.forward ? Flag::f_fwd_from : Flag())
+		| (reactions ? Flag::f_reactions : Flag());
+	const auto data = MTP_message(
+		MTP_flags(flags),
+		MTP_int(0), // id
+		peerToMTP(record.from ? record.from : peer->id),
+		MTPint(), // from_boosts_applied
+		MTPstring(), // from_rank
+		peerToMTP(peer->id),
+		MTPPeer(), // saved_peer_id
+		(record.forward
+			? ForwardToMTP(session, *record.forward)
+			: MTPMessageFwdHeader()),
+		MTPlong(), // via_bot_id
+		MTPlong(), // via_business_bot_id
+		MTPPeer(), // guestchat_via_from
+		reply,
+		MTP_int(descriptor.date),
+		MTP_string(),
+		MTP_messageMediaEmpty(),
+		MTPReplyMarkup(),
+		MTPVector<MTPMessageEntity>(),
+		MTPint(), // views
+		MTPint(), // forwards
+		MTPMessageReplies(),
+		MTPint(), // edit_date
+		MTP_string(record.postAuthor),
+		MTP_long(groupedId),
+		(reactions ? ReactionsToMTP(*reactions) : MTPMessageReactions()),
+		MTPVector<MTPRestrictionReason>(),
+		MTPint(), // ttl_period
+		MTPint(), // quick_reply_shortcut_id
+		MTPlong(), // effect
+		MTPFactCheck(),
+		MTPint(), // report_delivery_until_date
+		MTPlong(), // paid_message_stars
+		MTPSuggestedPost(),
+		MTPint(), // schedule_repeat_period
+		MTPstring(), // summary_from_language
+		MTPRichMessage());
+	const auto result = history->makeMessage(
+		descriptor.id,
+		data.c_message(),
+		descriptor.localFlags);
+	if (const auto photo = descriptor.photo) {
+		result->overrideMedia(std::make_unique<Data::MediaPhoto>(
+			result,
+			not_null<PhotoData*>(photo),
+			Data::MediaPhoto::Args()));
+	} else if (const auto document = descriptor.document) {
+		const auto video = document->video();
+		result->overrideMedia(std::make_unique<Data::MediaFile>(
+			result,
+			not_null<DocumentData*>(document),
+			Data::MediaFile::Args{
+				.hasQualitiesList = video && !video->qualities.empty(),
+				.skipPremiumEffect = !session->premium(),
+			}));
+	}
+	result->setText(std::move(descriptor.text));
+	return result;
+}
+
 class State final : public base::has_weak_ptr {
 public:
 	explicit State(not_null<Main::Session*> session);
@@ -514,6 +995,12 @@ public:
 	void clearDeleted(PeerId peer);
 	[[nodiscard]] HistoryItem *findCopy(PeerId peer, MsgId original) const;
 
+	void putBack(const Record &record, Fn<void()> done);
+	void registerFiles(PeerId peer, const Record &record);
+	[[nodiscard]] auto fileLoader(not_null<const DocumentData*> document)
+	-> std::unique_ptr<Media::Streaming::Loader>;
+	void readChunk(Storage::Cache::Key key, FnMut<void(QByteArray&&)> done);
+
 private:
 	void readIndex();
 	void writeIndex();
@@ -530,16 +1017,38 @@ private:
 		PhotoData *photo,
 		DocumentData *document);
 	[[nodiscard]] Storage::Cache::Database &media();
-	void storeMedia(PeerId peer, MsgId id, Data::Media *media);
+	[[nodiscard]] bool wants(PeerId peer, MsgId id, TimeId version);
+	void storeMedia(
+		PeerId peer,
+		MsgId id,
+		Data::Media *media,
+		UsageKind kind,
+		TimeId version);
+	void storeUncached(
+		PeerId peer,
+		MsgId id,
+		not_null<DocumentData*> document,
+		UsageKind kind,
+		TimeId version);
+	void storeStreamed(
+		PeerId peer,
+		MsgId id,
+		not_null<DocumentData*> document,
+		UsageKind kind,
+		TimeId version);
+	void storeFile(std::shared_ptr<FileCopy> copy, int index);
+	void chunkStored(std::shared_ptr<FileCopy> copy, int index, int64 size);
+	void dropFile(std::shared_ptr<FileCopy> copy);
 	void stored(
 		PeerId peer,
 		MsgId id,
-		Storage::Cache::Key key,
+		Stored entry,
 		Storage::Cache::Database::TaggedValue &&value);
 	void dropStored(Record &record);
+	void release(const std::vector<Stored> &entries);
 	void restoreCopy(not_null<History*> history, const Record &record);
 	void restored(PeerId peer, MsgId id);
-	void removeMedia(PeerId peer, Record &record);
+	void replaceCopy(PeerId peer, const Record &record);
 
 	const not_null<Main::Session*> _session;
 	const QString _folder;
@@ -548,6 +1057,7 @@ private:
 	base::flat_map<PeerId, Chat> _chats;
 	base::flat_map<not_null<const HistoryItem*>, Copy> _copies;
 	std::optional<Storage::DatabasePointer> _media;
+	base::flat_map<DocumentId, std::pair<PeerId, MsgId>> _files;
 	base::flat_map<PeerId, TimeId> _cleared;
 	base::flat_set<PeerId> _dirty;
 	bool _indexDirty = false;
@@ -572,6 +1082,177 @@ private:
 
 [[nodiscard]] State *Lookup(not_null<const HistoryItem*> item) {
 	return Lookup(&item->history()->session());
+}
+
+// Reads a downloaded file kept in chunks, for playing, opening and saving.
+class FileLoader final
+	: public Media::Streaming::Loader
+	, public base::has_weak_ptr {
+public:
+	FileLoader(
+		base::weak_ptr<State> state,
+		std::vector<Storage::Cache::Key> chunks,
+		int64 size,
+		Storage::Cache::Key baseKey);
+
+	[[nodiscard]] Storage::Cache::Key baseCacheKey() const override;
+	[[nodiscard]] int64 size() const override;
+	void load(int64 offset) override;
+	void cancel(int64 offset) override;
+	void resetPriorities() override;
+	void setPriority(int priority) override;
+	void stop() override;
+	void tryRemoveFromQueue() override;
+	[[nodiscard]] auto parts() const
+	-> rpl::producer<Media::Streaming::LoadedPart> override;
+	[[nodiscard]] auto speedEstimate() const
+	-> rpl::producer<Media::Streaming::SpeedEstimate> override;
+	void attachDownloader(
+		not_null<Storage::StreamedFileDownloader*> downloader) override;
+	void clearAttachedDownloader() override;
+
+private:
+	void loadOnMain(int64 offset);
+	void requestNext();
+	void chunkLoaded(int index, QByteArray &&bytes);
+	void send(int64 offset);
+	void fail();
+
+	const base::weak_ptr<State> _state;
+	const std::vector<Storage::Cache::Key> _chunks;
+	const int64 _size = 0;
+	const Storage::Cache::Key _baseKey;
+	base::flat_set<int64> _waiting;
+	QByteArray _chunk;
+	int _chunkIndex = -1;
+	int _requested = -1;
+	rpl::event_stream<Media::Streaming::LoadedPart> _parts;
+
+};
+
+FileLoader::FileLoader(
+	base::weak_ptr<State> state,
+	std::vector<Storage::Cache::Key> chunks,
+	int64 size,
+	Storage::Cache::Key baseKey)
+: _state(std::move(state))
+, _chunks(std::move(chunks))
+, _size(size)
+, _baseKey(baseKey) {
+}
+
+Storage::Cache::Key FileLoader::baseCacheKey() const {
+	return _baseKey;
+}
+
+int64 FileLoader::size() const {
+	return _size;
+}
+
+void FileLoader::load(int64 offset) {
+	crl::on_main(this, [=] {
+		loadOnMain(offset);
+	});
+}
+
+void FileLoader::loadOnMain(int64 offset) {
+	if (offset / kFileChunk == _chunkIndex) {
+		send(offset);
+		return;
+	}
+	_waiting.emplace(offset);
+	requestNext();
+}
+
+void FileLoader::requestNext() {
+	if (_requested >= 0 || _waiting.empty()) {
+		return;
+	}
+	const auto index = int(_waiting.front() / kFileChunk);
+	const auto state = _state.get();
+	if (!state || index >= int(_chunks.size())) {
+		fail();
+		return;
+	}
+	_requested = index;
+	const auto weak = base::make_weak(this);
+	state->readChunk(_chunks[index], [=](QByteArray &&bytes) {
+		crl::on_main(weak, [=, bytes = std::move(bytes)]() mutable {
+			chunkLoaded(index, std::move(bytes));
+		});
+	});
+}
+
+void FileLoader::chunkLoaded(int index, QByteArray &&bytes) {
+	_requested = -1;
+	const auto expected = std::min(kFileChunk, _size - index * kFileChunk);
+	if (bytes.size() != expected) {
+		fail();
+		return;
+	}
+	_chunk = std::move(bytes);
+	_chunkIndex = index;
+	for (const auto offset : base::take(_waiting)) {
+		if (offset / kFileChunk == index) {
+			send(offset);
+		} else {
+			_waiting.emplace(offset);
+		}
+	}
+	requestNext();
+}
+
+void FileLoader::send(int64 offset) {
+	const auto from = offset - _chunkIndex * kFileChunk;
+	auto bytes = _chunk.mid(from, kPartSize);
+	if (bytes.isEmpty()) {
+		fail();
+		return;
+	}
+	_parts.fire({ offset, std::move(bytes) });
+}
+
+void FileLoader::fail() {
+	_waiting.clear();
+	_parts.fire({ Media::Streaming::LoadedPart::kFailedOffset });
+}
+
+void FileLoader::cancel(int64 offset) {
+	crl::on_main(this, [=] {
+		_waiting.remove(offset);
+	});
+}
+
+void FileLoader::resetPriorities() {
+}
+
+void FileLoader::setPriority(int priority) {
+}
+
+void FileLoader::stop() {
+	crl::on_main(this, [=] {
+		_waiting.clear();
+	});
+}
+
+void FileLoader::tryRemoveFromQueue() {
+}
+
+auto FileLoader::parts() const
+-> rpl::producer<Media::Streaming::LoadedPart> {
+	return _parts.events();
+}
+
+auto FileLoader::speedEstimate() const
+-> rpl::producer<Media::Streaming::SpeedEstimate> {
+	return rpl::never<Media::Streaming::SpeedEstimate>();
+}
+
+void FileLoader::attachDownloader(
+		not_null<Storage::StreamedFileDownloader*> downloader) {
+}
+
+void FileLoader::clearAttachedDownloader() {
 }
 
 State::State(not_null<Main::Session*> session)
@@ -778,64 +1459,18 @@ HistoryItem *State::createCopy(
 		const Record &record,
 		PhotoData *photo,
 		DocumentData *document) {
-	auto flags = MessageFlag::HistoryEntry
-		| MessageFlag::Local
-		| MessageFlag::HasFromId;
-	if (record.flags & RecordFlag::Out) {
-		flags |= MessageFlag::Outgoing;
-	}
-	if (record.flags & RecordFlag::Post) {
-		flags |= MessageFlag::Post;
-	}
-	if (!record.postAuthor.isEmpty()) {
-		flags |= MessageFlag::HasPostAuthor;
-	}
-	const auto replyTo = record.replyTo
-		? record.replyTo
-		: record.topicRootId;
-	if (replyTo) {
-		flags |= MessageFlag::HasReplyInfo;
-	}
-	auto fields = HistoryItemCommonFields{
+	const auto removed = (record.flags & RecordFlag::MediaRemoved) != 0;
+	const auto result = MakeItem(history, {
 		.id = _session->data().nextLocalMessageId(),
-		.flags = flags,
-		.from = record.from,
-		.replyTo = FullReplyTo{
-			.messageId = replyTo
-				? FullMsgId(history->peer->id, replyTo)
-				: FullMsgId(),
-			.topicRootId = record.topicRootId,
-		},
+		.localFlags = MessageFlag::HistoryEntry | MessageFlag::Local,
+		.record = &record,
 		.date = record.date,
-		.postAuthor = record.postAuthor,
-		.groupedId = record.groupedId ? (record.groupedId ^ kGroupSalt) : 0,
-	};
-	auto text = record.text;
-	if (record.flags & RecordFlag::MediaRemoved) {
-		auto removed = TextWithEntities{ Text(Phrase::MediaRemoved) };
-		removed.entities.push_back(
-			EntityInText(EntityType::Italic, 0, removed.text.size()));
-		if (!text.text.isEmpty()) {
-			removed.append(u"\n"_q).append(text);
-		}
-		text = std::move(removed);
-		photo = nullptr;
-		document = nullptr;
-	}
-	const auto result = photo
-		? history->makeMessage(
-			std::move(fields),
-			not_null<PhotoData*>(photo),
-			text)
-		: document
-		? history->makeMessage(
-			std::move(fields),
-			not_null<DocumentData*>(document),
-			text)
-		: history->makeMessage(
-			std::move(fields),
-			text,
-			MTP_messageMediaEmpty());
+		.text = removed ? WithMediaRemoved(record.text) : record.text,
+		.photo = removed ? nullptr : photo,
+		.document = removed ? nullptr : document,
+		.reactions = &record.reactions,
+		.grouped = true,
+	});
 	_copies.emplace(result, Copy{
 		.peer = history->peer->id,
 		.original = record.id,
@@ -891,6 +1526,10 @@ void State::deleted(
 			record.postAuthor = signature->author;
 		}
 		record.groupedId = item->groupId().raw();
+		record.forward = SaveForward(item);
+		record.reactions = (settings.flags & Saving::Flag::Reactions)
+			? SaveReactions(item)
+			: std::vector<SavedReaction>();
 		const auto media = item->media();
 		record.media = withMedia ? SerializeMedia(media) : QByteArray();
 		record.kind = record.media.isEmpty()
@@ -898,7 +1537,7 @@ void State::deleted(
 			: KindOf(media);
 		changed(peer->id);
 		if (!record.media.isEmpty()) {
-			storeMedia(peer->id, item->id, media);
+			storeMedia(peer->id, item->id, media, record.kind, 0);
 		}
 
 		if (!findCopy(peer->id, item->id)) {
@@ -960,20 +1599,48 @@ void State::edited(
 	if (const auto known = record(item); known && known->deleted) {
 		return;
 	}
-	const auto formatting = (settings().flags & Saving::Flag::Formatting);
+	const auto &settings = this->settings();
+	const auto formatting = (settings.flags & Saving::Flag::Formatting);
+	const auto media = Saving::SavesMedia(peer) ? item->media() : nullptr;
 	auto &chat = this->chat(peer->id);
 	auto &record = chat.records[item->id];
 	const auto edited = item->Get<HistoryMessageEdited>();
 	record.id = item->id;
 	record.date = item->date();
 	record.from = item->from()->id;
+	record.flags = (item->out() ? RecordFlag::Out : 0)
+		| (item->isPost() ? RecordFlag::Post : 0);
+	record.replyTo = item->replyToId();
+	record.topicRootId = item->topicRootId();
+	if (const auto signature = item->Get<HistoryMessageSigned>()) {
+		record.postAuthor = signature->author;
+	}
+	record.groupedId = item->groupId().raw();
+	record.forward = SaveForward(item);
 	record.changed = base::unixtime::now();
-	record.versions.push_back({
+	auto version = Version{
 		.text = DescribedText(item, formatting),
 		.date = edited ? edited->date : item->date(),
 		.replaced = record.changed,
-	});
+		.media = SerializeMedia(media),
+		.reactions = ((settings.flags & Saving::Flag::Reactions)
+			? SaveReactions(item)
+			: std::vector<SavedReaction>()),
+	};
+	version.kind = version.media.isEmpty()
+		? UsageKind::Text
+		: KindOf(media);
+	record.versions.push_back(std::move(version));
 	changed(peer->id);
+	if (mediaChanged && media) {
+		// A caption edit keeps the media, it is still in the message.
+		storeMedia(
+			peer->id,
+			item->id,
+			media,
+			record.versions.back().kind,
+			record.changed);
+	}
 }
 
 void State::markViewed(not_null<HistoryItem*> item) {
@@ -1002,38 +1669,77 @@ void State::restore(not_null<History*> history) {
 		return;
 	}
 	chat.restored = true;
+	auto now = false;
 	for (const auto &[id, record] : chat.records) {
 		if (!record.deleted || findCopy(peer, id)) {
 			continue;
-		} else if (record.stored.empty()) {
+		}
+		const auto cached = ranges::any_of(record.stored, [](const auto &e) {
+			return (e.in != StoredIn::File);
+		});
+		if (!cached) {
 			restoreCopy(history, record);
+			now = true;
 			continue;
 		}
-		// The bytes go back to the cache before the copy asks for them.
 		const auto weak = base::make_weak(this);
-		const auto left = std::make_shared<int>(int(record.stored.size()));
-		const auto done = [=] {
-			crl::on_main(weak, [=] {
-				if (!--*left) {
-					restored(peer, id);
-				}
+		putBack(record, [=] {
+			if (const auto strong = weak.get()) {
+				strong->restored(peer, id);
+			}
+		});
+	}
+	if (now) {
+		history->checkLocalMessages();
+	}
+}
+
+// The bytes go back to the caches before the media asks for them.
+void State::putBack(const Record &record, Fn<void()> done) {
+	auto entries = std::vector<Stored>();
+	for (const auto &stored : record.stored) {
+		if (stored.in != StoredIn::File) {
+			entries.push_back(stored);
+		}
+	}
+	if (entries.empty()) {
+		done();
+		return;
+	}
+	const auto weak = base::make_weak(this);
+	const auto left = std::make_shared<int>(int(entries.size()));
+	const auto one = [=] {
+		crl::on_main(weak, [=] {
+			if (!--*left) {
+				done();
+			}
+		});
+	};
+	for (const auto &stored : entries) {
+		const auto key = stored.key;
+		const auto big = (stored.in == StoredIn::BigCache);
+		media().getWithTag(key, [=](
+				Storage::Cache::Database::TaggedValue &&value) {
+			if (value.bytes.isEmpty()) {
+				one();
+				return;
+			}
+			crl::on_main(weak, [=, value = std::move(value)]() mutable {
+				auto &data = _session->data();
+				auto &cache = big ? data.cacheBigFile() : data.cache();
+				cache.putIfEmpty(
+					key,
+					std::move(value),
+					[=](Storage::Cache::Error) { one(); });
 			});
-		};
-		for (const auto &stored : record.stored) {
-			const auto key = stored.key;
-			media().getWithTag(key, [=](
-					Storage::Cache::Database::TaggedValue &&value) {
-				if (value.bytes.isEmpty()) {
-					done();
-					return;
-				}
-				crl::on_main(weak, [=, value = std::move(value)]() mutable {
-					_session->data().cache().putIfEmpty(
-						key,
-						std::move(value),
-						[=](Storage::Cache::Error) { done(); });
-				});
-			});
+		});
+	}
+}
+
+void State::registerFiles(PeerId peer, const Record &record) {
+	for (const auto &stored : record.stored) {
+		if (stored.in == StoredIn::File) {
+			_files[DocumentId(stored.key.low)] = { peer, record.id };
 		}
 	}
 }
@@ -1042,6 +1748,7 @@ void State::restoreCopy(not_null<History*> history, const Record &record) {
 	const auto media = (record.flags & RecordFlag::MediaRemoved)
 		? ReadMedia()
 		: DeserializeMedia(_session, record.media);
+	registerFiles(history->peer->id, record);
 	[[maybe_unused]] const auto copy = createCopy(
 		history,
 		record,
@@ -1075,60 +1782,275 @@ Storage::Cache::Database &State::media() {
 	return **_media;
 }
 
-void State::storeMedia(PeerId peer, MsgId id, Data::Media *media) {
+bool State::wants(PeerId peer, MsgId id, TimeId version) {
+	auto &records = chat(peer).records;
+	const auto i = records.find(id);
+	if (i == end(records)) {
+		return false;
+	} else if (!version) {
+		return i->second.deleted
+			&& !(i->second.flags & RecordFlag::MediaRemoved);
+	}
+	const auto &versions = i->second.versions;
+	return ranges::any_of(versions, [&](const Version &entry) {
+		return (entry.replaced == version) && !entry.mediaRemoved;
+	});
+}
+
+// The cache first, then the downloaded file of any size, then what
+// streaming has left in the cache of big files.
+void State::storeMedia(
+		PeerId peer,
+		MsgId id,
+		Data::Media *media,
+		UsageKind kind,
+		TimeId version) {
 	const auto weak = base::make_weak(this);
+	const auto document = media ? media->document() : nullptr;
+	const auto main = (document && !document->sticker())
+		? document->cacheKey()
+		: Storage::Cache::Key();
 	for (const auto &key : CacheKeys(media)) {
 		_session->data().cache().getWithTag(key, [=](
+				Storage::Cache::Database::TaggedValue &&value) {
+			const auto empty = value.bytes.isEmpty();
+			crl::on_main(weak, [=, value = std::move(value)]() mutable {
+				if (!empty) {
+					stored(peer, id, {
+						.key = key,
+						.size = value.bytes.size(),
+						.in = StoredIn::Cache,
+						.kind = kind,
+						.version = version,
+					}, std::move(value));
+				} else if (key == main) {
+					storeUncached(peer, id, document, kind, version);
+				}
+			});
+		});
+	}
+}
+
+void State::storeUncached(
+		PeerId peer,
+		MsgId id,
+		not_null<DocumentData*> document,
+		UsageKind kind,
+		TimeId version) {
+	const auto file = LocalFile(document);
+	if (file.isEmpty()) {
+		storeStreamed(peer, id, document, kind, version);
+		return;
+	}
+	storeFile(std::make_shared<FileCopy>(FileCopy{
+		.peer = peer,
+		.id = id,
+		.document = document->id,
+		.path = file,
+		.size = document->size,
+		.kind = kind,
+		.version = version,
+	}), 0);
+}
+
+void State::storeStreamed(
+		PeerId peer,
+		MsgId id,
+		not_null<DocumentData*> document,
+		UsageKind kind,
+		TimeId version) {
+	const auto base = document->bigFileBaseCacheKey();
+	if (!base.valid() || document->size <= 0) {
+		return;
+	}
+	const auto weak = base::make_weak(this);
+	const auto slices = int(document->size / kStreamedSlice) + 1;
+	for (auto i = 0; i <= slices; ++i) {
+		const auto key = Storage::Cache::Key{ base.high, base.low + i };
+		_session->data().cacheBigFile().getWithTag(key, [=](
 				Storage::Cache::Database::TaggedValue &&value) {
 			if (value.bytes.isEmpty()) {
 				return;
 			}
 			crl::on_main(weak, [=, value = std::move(value)]() mutable {
-				stored(peer, id, key, std::move(value));
+				stored(peer, id, {
+					.key = key,
+					.size = value.bytes.size(),
+					.in = StoredIn::BigCache,
+					.kind = kind,
+					.version = version,
+				}, std::move(value));
 			});
 		});
+	}
+}
+
+// A downloaded file of any size goes in chunks, one at a time.
+void State::storeFile(std::shared_ptr<FileCopy> copy, int index) {
+	if (!wants(copy->peer, copy->id, copy->version)) {
+		return;
+	} else if (!index) {
+		const auto &stored = chat(copy->peer).records[copy->id].stored;
+		if (ranges::contains(stored, ChunkKey(copy->document, 0), &Stored::key)) {
+			return;
+		}
+	}
+	const auto weak = base::make_weak(this);
+	crl::async([=] {
+		auto file = QFile(copy->path);
+		auto bytes = QByteArray();
+		if (file.open(QIODevice::ReadOnly)
+			&& file.seek(int64(index) * kFileChunk)) {
+			bytes = file.read(kFileChunk);
+		}
+		crl::on_main(weak, [=, bytes = std::move(bytes)]() mutable {
+			const auto expected = std::min(
+				kFileChunk,
+				copy->size - int64(index) * kFileChunk);
+			if (bytes.size() != expected
+				|| !wants(copy->peer, copy->id, copy->version)) {
+				dropFile(copy);
+				return;
+			}
+			const auto key = ChunkKey(copy->document, index);
+			media().put(key, std::move(bytes), [=](Storage::Cache::Error) {
+				crl::on_main(weak, [=] {
+					chunkStored(copy, index, expected);
+				});
+			});
+		});
+	});
+}
+
+void State::chunkStored(
+		std::shared_ptr<FileCopy> copy,
+		int index,
+		int64 size) {
+	const auto key = ChunkKey(copy->document, index);
+	if (!wants(copy->peer, copy->id, copy->version)) {
+		release({ Stored{ .key = key } });
+		dropFile(copy);
+		return;
+	}
+	auto &record = chat(copy->peer).records[copy->id];
+	if (!ranges::contains(record.stored, key, &Stored::key)) {
+		record.stored.push_back({
+			.key = key,
+			.size = size,
+			.in = StoredIn::File,
+			.kind = copy->kind,
+			.version = copy->version,
+		});
+		changed(copy->peer);
+	}
+	_files[copy->document] = { copy->peer, copy->id };
+	if (int64(index + 1) * kFileChunk < copy->size) {
+		storeFile(copy, index + 1);
+	}
+}
+
+// An unfinished copy of a file is of no use.
+void State::dropFile(std::shared_ptr<FileCopy> copy) {
+	auto &records = chat(copy->peer).records;
+	const auto i = records.find(copy->id);
+	if (i == end(records)) {
+		return;
+	}
+	auto &stored = i->second.stored;
+	auto removed = std::vector<Stored>();
+	const auto from = ranges::remove_if(stored, [&](const Stored &entry) {
+		const auto mine = (entry.in == StoredIn::File)
+			&& (entry.key.low == uint64(copy->document));
+		if (mine) {
+			removed.push_back(entry);
+		}
+		return mine;
+	});
+	if (from != end(stored)) {
+		stored.erase(from, end(stored));
+		changed(copy->peer);
+		release(removed);
 	}
 }
 
 void State::stored(
 		PeerId peer,
 		MsgId id,
-		Storage::Cache::Key key,
+		Stored entry,
 		Storage::Cache::Database::TaggedValue &&value) {
-	auto &records = chat(peer).records;
-	const auto i = records.find(id);
-	if (i == end(records)
-		|| !i->second.deleted
-		|| (i->second.flags & RecordFlag::MediaRemoved)
-		|| ranges::contains(i->second.stored, key, &Stored::key)) {
+	if (!wants(peer, id, entry.version)) {
 		return;
 	}
-	i->second.stored.push_back({ key, value.bytes.size() });
-	media().put(key, std::move(value));
+	auto &record = chat(peer).records[id];
+	if (ranges::contains(record.stored, entry.key, &Stored::key)) {
+		return;
+	}
+	record.stored.push_back(entry);
+	media().put(entry.key, std::move(value));
 	changed(peer);
 }
 
 void State::dropStored(Record &record) {
-	for (const auto &stored : base::take(record.stored)) {
-		media().remove(stored.key);
+	release(base::take(record.stored));
+}
+
+// One file may be kept for several messages, its bytes go with the last.
+void State::release(const std::vector<Stored> &entries) {
+	for (const auto &entry : entries) {
+		const auto used = ranges::any_of(_chats, [&](const auto &chat) {
+			return ranges::any_of(chat.second.records, [&](const auto &r) {
+				return ranges::contains(
+					r.second.stored,
+					entry.key,
+					&Stored::key);
+			});
+		});
+		if (!used) {
+			media().remove(entry.key);
+		}
 	}
 }
 
-void State::removeMedia(PeerId peer, Record &record) {
-	if (record.media.isEmpty()) {
-		return;
+std::unique_ptr<Media::Streaming::Loader> State::fileLoader(
+		not_null<const DocumentData*> document) {
+	const auto i = _files.find(document->id);
+	if (i == end(_files) || document->size <= 0) {
+		return nullptr;
 	}
-	dropStored(record);
-	record.media = QByteArray();
-	record.flags |= RecordFlag::MediaRemoved;
-	changed(peer);
-	if (const auto copy = findCopy(peer, record.id)) {
-		_copies.remove(copy);
-		const auto history = copy->history();
-		copy->destroy();
-		restoreCopy(history, record);
-		history->checkLocalMessages();
+	const auto media = document->activeMediaView();
+	if ((media && !media->bytes().isEmpty())
+		|| !document->location(true).isEmpty()) {
+		return nullptr;
 	}
+	const auto &records = chat(i->second.first).records;
+	const auto j = records.find(i->second.second);
+	if (j == end(records)) {
+		return nullptr;
+	}
+	auto chunks = std::vector<Storage::Cache::Key>();
+	auto size = int64();
+	for (const auto &stored : j->second.stored) {
+		if (stored.in == StoredIn::File
+			&& stored.key.low == uint64(document->id)) {
+			chunks.push_back(stored.key);
+			size += stored.size;
+		}
+	}
+	if (size != document->size) {
+		return nullptr;
+	}
+	ranges::sort(chunks, ranges::less(), &Storage::Cache::Key::high);
+	return std::make_unique<FileLoader>(
+		base::make_weak(this),
+		std::move(chunks),
+		document->size,
+		document->bigFileBaseCacheKey());
+}
+
+void State::readChunk(
+		Storage::Cache::Key key,
+		FnMut<void(QByteArray&&)> done) {
+	media().get(key, std::move(done));
 }
 
 std::vector<ChatUsage> State::usage() {
@@ -1140,7 +2062,7 @@ std::vector<ChatUsage> State::usage() {
 		auto entry = ChatUsage{ .peer = peer };
 		for (const auto &[id, record] : chat.records) {
 			for (const auto &stored : record.stored) {
-				entry.sizes[int(record.kind)] += stored.size;
+				entry.sizes[int(stored.kind)] += stored.size;
 			}
 			entry.sizes[int(UsageKind::Text)] += TextSize(record);
 		}
@@ -1160,19 +2082,59 @@ void State::clearUsage(PeerId peer, const std::vector<UsageKind> &kinds) {
 			peers.push_back(id);
 		}
 	}
+	const auto cleared = [&](UsageKind kind) {
+		return ranges::contains(kinds, kind);
+	};
 	for (const auto id : peers) {
 		auto &chat = this->chat(id);
 		auto forgotten = std::vector<MsgId>();
 		for (auto &[msgId, record] : chat.records) {
 			if (text) {
 				forgotten.push_back(msgId);
-			} else if (ranges::contains(kinds, record.kind)) {
-				removeMedia(id, record);
+				continue;
+			}
+			auto &stored = record.stored;
+			auto removed = std::vector<Stored>();
+			const auto from = ranges::remove_if(stored, [&](const Stored &e) {
+				if (cleared(e.kind)) {
+					removed.push_back(e);
+					return true;
+				}
+				return false;
+			});
+			auto changed = (from != end(stored));
+			stored.erase(from, end(stored));
+			release(removed);
+			for (auto &version : record.versions) {
+				if (!version.media.isEmpty() && cleared(version.kind)) {
+					version.media = QByteArray();
+					version.mediaRemoved = true;
+					changed = true;
+				}
+			}
+			if (!record.media.isEmpty() && cleared(record.kind)) {
+				record.media = QByteArray();
+				record.flags |= RecordFlag::MediaRemoved;
+				changed = true;
+				replaceCopy(id, record);
+			}
+			if (changed) {
+				this->changed(id);
 			}
 		}
 		for (const auto msgId : forgotten) {
 			forget(id, msgId);
 		}
+	}
+}
+
+void State::replaceCopy(PeerId peer, const Record &record) {
+	if (const auto copy = findCopy(peer, record.id)) {
+		_copies.remove(copy);
+		const auto history = copy->history();
+		copy->destroy();
+		restoreCopy(history, record);
+		history->checkLocalMessages();
 	}
 }
 
@@ -1229,15 +2191,27 @@ void State::removeVersion(not_null<const HistoryItem*> item, int index) {
 		return;
 	}
 	auto &versions = i->second.versions;
+	const auto replaced = versions[index].replaced;
 	versions.erase(begin(versions) + index);
 	if (versions.empty() && !i->second.deleted) {
+		dropStored(i->second);
 		records.erase(i);
+	} else {
+		auto &stored = i->second.stored;
+		auto removed = std::vector<Stored>();
+		for (const auto &entry : stored) {
+			if (entry.version == replaced) {
+				removed.push_back(entry);
+			}
+		}
+		stored.erase(ranges::remove(stored, replaced, &Stored::version), end(stored));
+		release(removed);
 	}
 	changed(peer);
 }
 
 void ShowVersions(
-	std::shared_ptr<Ui::Show> show,
+	std::shared_ptr<ChatHelpers::Show> show,
 	not_null<const HistoryItem*> item);
 
 void ShowDeleted(
@@ -1428,7 +2402,7 @@ bool HoldsSelfDestruct(not_null<const HistoryItem*> item) {
 void AddMessageActions(
 		not_null<Ui::PopupMenu*> menu,
 		HistoryItem *item,
-		std::shared_ptr<Ui::Show> show) {
+		std::shared_ptr<ChatHelpers::Show> show) {
 	const auto state = item ? Lookup(item) : nullptr;
 	if (!state) {
 		return;
@@ -1452,6 +2426,12 @@ void AddMessageActions(
 			}
 		}, &st::menuIconShowInChat);
 	}
+}
+
+std::unique_ptr<Media::Streaming::Loader> SavedFileLoader(
+		not_null<const DocumentData*> document) {
+	const auto state = Lookup(&document->session());
+	return state ? state->fileLoader(document) : nullptr;
 }
 
 void AddChatActions(
@@ -1621,75 +2601,213 @@ void ShowDeleted(
 	}));
 }
 
-void ShowVersions(
-		std::shared_ptr<Ui::Show> show,
-		not_null<const HistoryItem*> item) {
-	const auto session = &item->history()->session();
-	const auto id = item->fullId();
-	show->showBox(Box([=](not_null<Ui::GenericBox*> box) {
-		box->setTitle(Value(Phrase::EditHistory));
-		box->setWidth(st::boxWideWidth);
-		const auto item = session->data().message(id);
-		const auto state = Lookup(session);
-		const auto record = (item && state) ? state->record(item) : nullptr;
-		if (!record) {
-			box->addButton(tr::lng_close(), [=] { box->closeBox(); });
-			return;
-		}
-		const auto content = box->verticalLayout();
-		const auto addVersion = [&](
-				const TextWithEntities &text,
-				TimeId date,
-				int index) {
-			Ui::AddSubsectionTitle(
-				content,
-				rpl::single(langDateTimeFull(base::unixtime::parse(date))));
-			const auto label = content->add(
-				object_ptr<Ui::FlatLabel>(
-					content,
-					rpl::single(text),
-					st::boxLabel),
-				st::boxRowPadding);
-			label->setSelectable(true);
-			const auto buttons = content->add(
-				object_ptr<Ui::VerticalLayout>(content),
-				st::boxRowPadding);
-			const auto copy = buttons->add(object_ptr<Ui::LinkButton>(
-				buttons,
-				tr::lng_context_copy_text(tr::now)));
-			copy->setClickedCallback([=] {
-				TextUtilities::SetClipboardText(TextForMimeData::Rich(
-					base::duplicate(text)));
-				show->showToast(tr::lng_text_copied(tr::now));
-			});
-			if (index >= 0) {
-				const auto remove = buttons->add(object_ptr<Ui::LinkButton>(
-					buttons,
-					tr::lng_context_delete_msg(tr::now)));
-				remove->setClickedCallback([=] {
-					if (const auto item = session->data().message(id)) {
-						if (const auto state = Lookup(session)) {
-							state->removeVersion(item, index);
-						}
-					}
-					box->closeBox();
+class VersionsDelegate final : public HistoryView::SimpleElementDelegate {
+public:
+	VersionsDelegate(
+		not_null<Window::SessionController*> controller,
+		Fn<void()> update)
+	: SimpleElementDelegate(controller, std::move(update))
+	, _style(std::make_unique<Ui::ChatStyle>(
+		controller->session().colorIndicesValue())) {
+		_style->apply(controller->defaultChatTheme().get());
+	}
+
+	HistoryView::Context elementContext() override {
+		return HistoryView::Context::ContactPreview;
+	}
+
+	[[nodiscard]] not_null<const Ui::ChatStyle*> style() const {
+		return _style.get();
+	}
+
+private:
+	const std::unique_ptr<Ui::ChatStyle> _style;
+
+};
+
+// A version as a message bubble: its text, media and reactions.
+void AddBubble(
+		not_null<Ui::VerticalLayout*> container,
+		not_null<Window::SessionController*> controller,
+		not_null<VersionsDelegate*> delegate,
+		not_null<HistoryItem*> item) {
+	const auto widget = container->add(object_ptr<Ui::RpWidget>(container));
+	const auto owned = widget->lifetime().make_state<AdminLog::OwnedItem>(
+		delegate,
+		item);
+	const auto view = owned->get();
+	const auto padding = st::boxRowPadding.left() / 2;
+	widget->widthValue(
+	) | rpl::filter(
+		rpl::mappers::_1 >= (st::historyMinimalWidth / 2)
+	) | rpl::on_next([=](int width) {
+		const auto height = view->resizeGetHeight(width);
+		widget->resize(
+			width,
+			view->marginTop() + height + view->marginBottom() + padding);
+	}, widget->lifetime());
+
+	widget->paintRequest(
+	) | rpl::on_next([=](QRect clip) {
+		const auto theme = controller->defaultChatTheme().get();
+		Window::SectionWidget::PaintBackground(
+			controller,
+			theme,
+			widget,
+			clip);
+		auto p = QPainter(widget);
+		auto context = theme->preparePaintContext(
+			delegate->style(),
+			widget->rect(),
+			widget->rect(),
+			widget->rect(),
+			controller->isGifPausedAtLeastFor(
+				Window::GifPauseReason::Layer));
+		p.translate(0, padding / 2);
+		context.outbg = view->hasOutLayout();
+		view->draw(p, context);
+	}, widget->lifetime());
+
+	widget->setMouseTracking(true);
+	const auto link = [=](QPoint point) {
+		return view->textState(
+			point - QPoint(0, padding / 2),
+			HistoryView::StateRequest()).link;
+	};
+	widget->events(
+	) | rpl::on_next([=](not_null<QEvent*> e) {
+		const auto type = e->type();
+		if (type == QEvent::MouseMove) {
+			const auto mouse = static_cast<QMouseEvent*>(e.get());
+			widget->setCursor(link(mouse->pos())
+				? style::cur_pointer
+				: style::cur_default);
+		} else if (type == QEvent::MouseButtonRelease) {
+			const auto mouse = static_cast<QMouseEvent*>(e.get());
+			if (const auto handler = link(mouse->pos())) {
+				ActivateClickHandler(widget, handler, ClickContext{
+					.button = mouse->button(),
+					.other = QVariant::fromValue(ClickHandlerContext{
+						.itemId = view->data()->fullId(),
+						.sessionWindow = base::make_weak(controller),
+					}),
 				});
 			}
-			Ui::AddSkip(content);
-		};
-		const auto &versions = record->versions;
-		for (auto i = 0; i != int(versions.size()); ++i) {
-			addVersion(versions[i].text, versions[i].date, i);
 		}
-		const auto edited = item->Get<HistoryMessageEdited>();
-		addVersion(
-			item->originalText(),
-			edited ? edited->date : (versions.empty()
-				? item->date()
-				: versions.back().replaced),
-			-1);
-		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
-	}));
+	}, widget->lifetime());
+}
+
+void ShowVersions(
+		std::shared_ptr<ChatHelpers::Show> show,
+		not_null<const HistoryItem*> item) {
+	const auto session = &item->history()->session();
+	const auto controller = show->resolveWindow();
+	const auto state = Lookup(session);
+	const auto found = state ? state->record(item) : nullptr;
+	if (!controller || !found) {
+		return;
+	}
+	const auto id = item->fullId();
+	const auto record = std::make_shared<Record>(*found);
+	const auto weak = base::make_weak(controller);
+
+	// Media of the versions goes back to the cache first.
+	state->putBack(*record, [=] {
+		const auto controller = weak.get();
+		const auto item = session->data().message(id);
+		if (!controller || !item) {
+			return;
+		}
+		show->showBox(Box([=](not_null<Ui::GenericBox*> box) {
+			box->setTitle(Value(Phrase::EditHistory));
+			box->setWidth(st::boxWideWidth);
+			const auto content = box->verticalLayout();
+			const auto history = item->history();
+			const auto delegate = box->lifetime().make_state<
+				VersionsDelegate>(controller, [=] {
+					box->update();
+				});
+			const auto addVersion = [&](
+					TextWithEntities text,
+					TimeId date,
+					const ReadMedia &media,
+					bool mediaRemoved,
+					const std::vector<SavedReaction> *reactions,
+					int index) {
+				Ui::AddSubsectionTitle(
+					content,
+					rpl::single(
+						langDateTimeFull(base::unixtime::parse(date))));
+				const auto copied = text;
+				const auto made = MakeItem(history, {
+					.id = history->nextNonHistoryEntryId(),
+					.localFlags = MessageFlag::FakeHistoryItem,
+					.record = record.get(),
+					.date = date,
+					.text = (mediaRemoved
+						? WithMediaRemoved(std::move(text))
+						: std::move(text)),
+					.photo = mediaRemoved ? nullptr : media.photo,
+					.document = mediaRemoved ? nullptr : media.document,
+					.reactions = reactions,
+				});
+				AddBubble(content, controller, delegate, made);
+				const auto buttons = content->add(
+					object_ptr<Ui::VerticalLayout>(content),
+					st::boxRowPadding);
+				const auto copy = buttons->add(object_ptr<Ui::LinkButton>(
+					buttons,
+					tr::lng_context_copy_text(tr::now)));
+				copy->setClickedCallback([=] {
+					TextUtilities::SetClipboardText(TextForMimeData::Rich(
+						base::duplicate(copied)));
+					show->showToast(tr::lng_text_copied(tr::now));
+				});
+				if (index >= 0) {
+					const auto remove = buttons->add(
+						object_ptr<Ui::LinkButton>(
+							buttons,
+							tr::lng_context_delete_msg(tr::now)));
+					remove->setClickedCallback([=] {
+						const auto item = session->data().message(id);
+						const auto state = Lookup(session);
+						if (item && state) {
+							state->removeVersion(item, index);
+						}
+						box->closeBox();
+					});
+				}
+				Ui::AddSkip(content);
+			};
+			const auto &versions = record->versions;
+			for (auto i = 0; i != int(versions.size()); ++i) {
+				const auto &version = versions[i];
+				addVersion(
+					version.text,
+					version.date,
+					DeserializeMedia(session, version.media),
+					version.mediaRemoved,
+					&version.reactions,
+					i);
+			}
+			const auto edited = item->Get<HistoryMessageEdited>();
+			const auto media = item->media();
+			const auto now = SaveReactions(item);
+			addVersion(
+				item->originalText(),
+				edited ? edited->date : (versions.empty()
+					? item->date()
+					: versions.back().replaced),
+				ReadMedia{
+					.photo = media ? media->photo() : nullptr,
+					.document = media ? media->document() : nullptr,
+				},
+				false,
+				&now,
+				-1);
+			box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+		}));
+	});
 }
 
 } // namespace

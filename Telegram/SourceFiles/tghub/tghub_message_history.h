@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "data/data_msg_id.h"
 
+class DocumentData;
 class History;
 class HistoryItem;
 class PeerData;
@@ -33,6 +34,14 @@ struct MenuCallback;
 namespace Window {
 class SessionController;
 } // namespace Window
+
+namespace ChatHelpers {
+class Show;
+} // namespace ChatHelpers
+
+namespace Media::Streaming {
+class Loader;
+} // namespace Media::Streaming
 
 // Deleted and edited message history, see docs/spec/message-history.md of
 // the TGHub repository. A deleted message is kept in an encrypted archive
@@ -135,7 +144,11 @@ private:
 void AddMessageActions(
 	not_null<Ui::PopupMenu*> menu,
 	HistoryItem *item,
-	std::shared_ptr<Ui::Show> show);
+	std::shared_ptr<ChatHelpers::Show> show);
+
+// Reads a kept copy of a downloaded file, when the file itself is gone.
+[[nodiscard]] std::unique_ptr<Media::Streaming::Loader> SavedFileLoader(
+	not_null<const DocumentData*> document);
 
 // "Deleted messages" in the chat menu, if the chat has some.
 void AddChatActions(

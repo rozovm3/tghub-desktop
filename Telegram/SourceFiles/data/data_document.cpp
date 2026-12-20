@@ -38,6 +38,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
 #include "storage/streamed_file_downloader.h"
+#include "tghub/tghub_message_history.h"
 #include "test/test_transfer.h"
 #include "ui/boxes/confirm_box.h"
 #include "window/window_session_controller.h"
@@ -1771,6 +1772,9 @@ auto DocumentData::createStreamingLoader(
 	Data::FileOrigin origin,
 	bool forceRemoteLoader) const
 -> std::unique_ptr<Media::Streaming::Loader> {
+	if (auto saved = TGHub::MessageHistory::SavedFileLoader(this)) {
+		return saved;
+	}
 	if (!useStreamingLoader()) {
 		return nullptr;
 	}
