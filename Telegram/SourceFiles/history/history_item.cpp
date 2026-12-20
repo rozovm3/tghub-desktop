@@ -78,6 +78,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "spellcheck/spellcheck_highlight_syntax.h"
 #include "storage/file_upload.h"
 #include "storage/storage_shared_media.h"
+#include "tghub/tghub_message_history.h"
 #include "tgw/tgw_media.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_isolated_emoji.h"
@@ -3125,7 +3126,9 @@ void HistoryItem::contributeToSlowmode(TimeId realDate) {
 
 void HistoryItem::clearMediaAsExpired() {
 	const auto media = this->media();
-	if (!media || !media->ttlSeconds()) {
+	if (!media
+		|| !media->ttlSeconds()
+		|| TGHub::MessageHistory::HoldsSelfDestruct(this)) {
 		return;
 	}
 	unarmMediaDestroy();
@@ -4537,6 +4540,7 @@ void HistoryItem::applyTTL(TimeId destroyAt) {
 		const auto session = &_history->session();
 		crl::on_main(session, [session, id = fullId()]{
 			if (const auto item = session->data().message(id)) {
+				TGHub::MessageHistory::Deleted({ item });
 				session->data().destroyMessageWithCacheCleanup(item);
 			}
 		});

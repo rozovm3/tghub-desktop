@@ -108,6 +108,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_account.h"
 #include "support/support_helper.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_message_history.h"
 #include "tgw/tgw_storage.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/emoji_stake_box.h"
@@ -1534,7 +1535,8 @@ void ApiWrap::markContentsRead(
 		QVector<MTPint>>();
 	markedIds.reserve(items.size());
 	for (const auto &item : items) {
-		const auto ghost = TGHub::Ghost::HidesListen(item); // TGHub.
+		const auto ghost = TGHub::Ghost::HidesListen(item) // TGHub.
+			|| TGHub::MessageHistory::HoldsSelfDestruct(item);
 		if (!item->markContentsRead(true) || !item->isRegular() || ghost) {
 			continue;
 		}
@@ -1560,7 +1562,8 @@ void ApiWrap::markContentsRead(
 }
 
 void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
-	const auto ghost = TGHub::Ghost::HidesListen(item); // TGHub.
+	const auto ghost = TGHub::Ghost::HidesListen(item) // TGHub.
+		|| TGHub::MessageHistory::HoldsSelfDestruct(item);
 	if (!item->markContentsRead(true) || !item->isRegular() || ghost) {
 		return;
 	}
