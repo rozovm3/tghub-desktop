@@ -310,6 +310,58 @@ QString Text(Phrase phrase) {
 		return pick(
 			"Использование памяти",
 			"Storage usage");
+	case Phrase::UsageTotal:
+		return pick(
+			"Всего занято",
+			"Total used");
+	case Phrase::UsageAbout:
+		return pick(
+			"Сохранённые удалённые и изменённые сообщения этого аккаунта. Кэш Telegram сюда не входит.",
+			"Saved deleted and edited messages of this account. Telegram's cache is not counted here.");
+	case Phrase::UsagePhotos:
+		return pick(
+			"Фото",
+			"Photos");
+	case Phrase::UsageVideos:
+		return pick(
+			"Видео",
+			"Videos");
+	case Phrase::UsageFiles:
+		return pick(
+			"Файлы",
+			"Files");
+	case Phrase::UsageVoice:
+		return pick(
+			"Голосовые и кружки",
+			"Voice and video messages");
+	case Phrase::UsageMusic:
+		return pick(
+			"Музыка",
+			"Music");
+	case Phrase::UsageGifs:
+		return pick(
+			"GIF",
+			"GIFs");
+	case Phrase::UsageText:
+		return pick(
+			"Текст и версии",
+			"Text and versions");
+	case Phrase::ClearSelected:
+		return pick(
+			"Очистить выбранное",
+			"Clear selected");
+	case Phrase::ClearSelectedSure:
+		return pick(
+			"Удалить выбранное из сохранённого? Это нельзя отменить.",
+			"Remove the selected from saved? This cannot be undone.");
+	case Phrase::UsageEmpty:
+		return pick(
+			"Пока ничего не сохранено.",
+			"Nothing is saved yet.");
+	case Phrase::UsageByChat:
+		return pick(
+			"По чатам",
+			"By chat");
 	}
 	Unexpected("Phrase in TGHub::Text.");
 }

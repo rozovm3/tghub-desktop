@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class History;
 class HistoryItem;
+class PeerData;
 class QPainter;
 struct HistoryMessageEdition;
 
@@ -25,11 +26,43 @@ class PopupMenu;
 class Show;
 } // namespace Ui
 
+namespace Ui::Menu {
+struct MenuCallback;
+} // namespace Ui::Menu
+
+namespace Window {
+class SessionController;
+} // namespace Window
+
 // Deleted and edited message history, see docs/spec/message-history.md of
 // the TGHub repository. A deleted message is kept in an encrypted archive
 // in the account folder and shown in its chat as a local copy with a
 // client-side id, which nothing sends to the server.
 namespace TGHub::MessageHistory {
+
+enum class UsageKind : uchar {
+	Photo,
+	Video,
+	File,
+	Voice,
+	Music,
+	Gif,
+	Text,
+};
+inline constexpr auto kUsageKindCount = 7;
+
+struct ChatUsage {
+	PeerId peer = 0;
+	std::array<int64, kUsageKindCount> sizes = {};
+
+	[[nodiscard]] int64 total() const {
+		auto result = int64();
+		for (const auto size : sizes) {
+			result += size;
+		}
+		return result;
+	}
+};
 
 void Start(not_null<Main::Session*> session);
 void EraseStorage(not_null<Main::Account*> account);
@@ -103,5 +136,22 @@ void AddMessageActions(
 	not_null<Ui::PopupMenu*> menu,
 	HistoryItem *item,
 	std::shared_ptr<Ui::Show> show);
+
+// "Deleted messages" in the chat menu, if the chat has some.
+void AddChatActions(
+	const Ui::Menu::MenuCallback &addAction,
+	not_null<Window::SessionController*> controller,
+	not_null<PeerData*> peer);
+
+// What the archive takes, by chat, the largest first.
+[[nodiscard]] std::vector<ChatUsage> CollectUsage(
+	not_null<Main::Session*> session);
+
+// Removes these kinds from one chat, or from all if peer is empty. Media
+// leaves a placeholder, Text removes the saved messages themselves.
+void ClearUsage(
+	not_null<Main::Session*> session,
+	PeerId peer,
+	const std::vector<UsageKind> &kinds);
 
 } // namespace TGHub::MessageHistory

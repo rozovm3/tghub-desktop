@@ -87,6 +87,19 @@ enum class Phrase {
 	MediaRemoved,
 	Search,
 	StorageUsage,
+	UsageTotal,
+	UsageAbout,
+	UsagePhotos,
+	UsageVideos,
+	UsageFiles,
+	UsageVoice,
+	UsageMusic,
+	UsageGifs,
+	UsageText,
+	ClearSelected,
+	ClearSelectedSure,
+	UsageEmpty,
+	UsageByChat,
 };
 
 [[nodiscard]] QString Text(Phrase phrase);

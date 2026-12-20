@@ -8,7 +8,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tghub/tghub_message_history.h"
 
 #include "base/timer.h"
+#include "base/weak_ptr.h"
 #include "base/unixtime.h"
+#include "core/application.h"
 #include "core/version.h"
 #include "data/data_channel.h"
 #include "data/data_document.h"
@@ -26,19 +28,27 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "storage/details/storage_file_utilities.h"
+#include "storage/file_download.h"
+#include "storage/storage_databases.h"
+#include "storage/storage_encryption.h"
 #include "storage/serialize_document.h"
 #include "storage/storage_account.h"
 #include "tghub/tghub_lang.h"
 #include "tghub/tghub_saving.h"
+#include "ui/boxes/confirm_box.h"
 #include "ui/layers/generic_box.h"
 #include "ui/layers/show.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/vertical_list.h"
 #include "ui/wrap/vertical_layout.h"
+#include "window/window_session_controller.h"
+#include "styles/style_boxes.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 
@@ -53,13 +63,14 @@ namespace {
 
 const auto kIndexName = u"index"_q;
 constexpr auto kIndexVersion = quint32(1);
-constexpr auto kChatVersion = quint32(1);
+constexpr auto kChatVersion = quint32(2);
 constexpr auto kSaveDelay = crl::time(1000);
 constexpr auto kTranslucentOpacity = 0.5;
 constexpr auto kCleanupDelay = crl::time(10 * 1000);
 constexpr auto kCleanupPeriod = crl::time(24 * 60 * 60 * 1000);
 // Clearing the history on the server comes back as a channel update.
 constexpr auto kClearedSuppress = TimeId(60);
+constexpr auto kDeletedListLimit = 200;
 // Copies of one album share a group of their own, apart from the rest
 // of the album that is still there.
 constexpr auto kGroupSalt = uint64(0x5447487542000000ULL);
@@ -74,6 +85,12 @@ enum RecordFlag : quint32 {
 	Out = (1U << 0),
 	Post = (1U << 1),
 	Burned = (1U << 2),
+	MediaRemoved = (1U << 3),
+};
+
+struct Stored {
+	Storage::Cache::Key key;
+	int64 size = 0;
 };
 
 struct Version {
@@ -96,6 +113,8 @@ struct Record {
 	uint64 groupedId = 0;
 	QByteArray media;
 	std::vector<Version> versions;
+	UsageKind kind = UsageKind::Text;
+	std::vector<Stored> stored;
 };
 
 struct Chat {
@@ -274,9 +293,18 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 		WriteText(stream, version.text);
 		stream << qint32(version.date) << qint32(version.replaced);
 	}
+	stream << quint32(record.kind) << quint32(record.stored.size());
+	for (const auto &stored : record.stored) {
+		stream
+			<< quint64(stored.key.high)
+			<< quint64(stored.key.low)
+			<< qint64(stored.size);
+	}
 }
 
-[[nodiscard]] std::optional<Record> ReadRecord(QDataStream &stream) {
+[[nodiscard]] std::optional<Record> ReadRecord(
+		QDataStream &stream,
+		quint32 version) {
 	auto result = Record();
 	auto id = qint64();
 	auto date = qint32();
@@ -301,16 +329,34 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 		return std::nullopt;
 	}
 	for (auto i = quint32(); i != versions; ++i) {
-		auto version = Version{ .text = ReadText(stream) };
+		auto entry = Version{ .text = ReadText(stream) };
 		auto versionDate = qint32();
 		auto replaced = qint32();
 		stream >> versionDate >> replaced;
 		if (stream.status() != QDataStream::Ok) {
 			return std::nullopt;
 		}
-		version.date = versionDate;
-		version.replaced = replaced;
-		result.versions.push_back(std::move(version));
+		entry.date = versionDate;
+		entry.replaced = replaced;
+		result.versions.push_back(std::move(entry));
+	}
+	if (version > 1) {
+		auto kind = quint32();
+		auto count = quint32();
+		stream >> kind >> count;
+		for (auto i = quint32(); i != count; ++i) {
+			auto high = quint64();
+			auto low = quint64();
+			auto size = qint64();
+			stream >> high >> low >> size;
+			result.stored.push_back({ { high, low }, size });
+		}
+		if (stream.status() != QDataStream::Ok) {
+			return std::nullopt;
+		}
+		result.kind = (kind < kUsageKindCount)
+			? UsageKind(kind)
+			: UsageKind::File;
 	}
 	result.id = id;
 	result.date = date;
@@ -359,6 +405,58 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 	return described;
 }
 
+[[nodiscard]] UsageKind KindOf(Data::Media *media) {
+	const auto document = media ? media->document() : nullptr;
+	if (media && media->photo()) {
+		return UsageKind::Photo;
+	} else if (!document) {
+		return UsageKind::Text;
+	} else if (document->isVoiceMessage() || document->isVideoMessage()) {
+		return UsageKind::Voice;
+	} else if (document->isAnimation()) {
+		return UsageKind::Gif;
+	} else if (document->isVideoFile()) {
+		return UsageKind::Video;
+	} else if (document->isAudioFile()) {
+		return UsageKind::Music;
+	}
+	return UsageKind::File;
+}
+
+[[nodiscard]] std::vector<Storage::Cache::Key> CacheKeys(Data::Media *media) {
+	auto result = std::vector<Storage::Cache::Key>();
+	const auto add = [&](Storage::Cache::Key key) {
+		if (key.valid()) {
+			result.push_back(key);
+		}
+	};
+	if (const auto photo = media ? media->photo() : nullptr) {
+		for (const auto size : {
+				Data::PhotoSize::Small,
+				Data::PhotoSize::Thumbnail,
+				Data::PhotoSize::Large }) {
+			add(photo->location(size).file().cacheKey());
+		}
+	} else if (const auto document = media ? media->document() : nullptr) {
+		if (document->sticker()) {
+			return result;
+		}
+		add(document->cacheKey());
+		add(document->goodThumbnailCacheKey());
+		add(document->thumbnailLocation().file().cacheKey());
+		add(document->videoThumbnailLocation().file().cacheKey());
+	}
+	return result;
+}
+
+[[nodiscard]] int64 TextSize(const Record &record) {
+	auto result = int64(record.text.text.size());
+	for (const auto &version : record.versions) {
+		result += version.text.text.size();
+	}
+	return result * int64(sizeof(QChar));
+}
+
 [[nodiscard]] uint64 MediaId(Data::Media *media) {
 	if (!media) {
 		return 0;
@@ -389,7 +487,7 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 	});
 }
 
-class State final {
+class State final : public base::has_weak_ptr {
 public:
 	explicit State(not_null<Main::Session*> session);
 	~State();
@@ -410,6 +508,12 @@ public:
 	void removeVersion(not_null<const HistoryItem*> item, int index);
 	[[nodiscard]] const Saving::Settings &settings() const;
 
+	[[nodiscard]] std::vector<ChatUsage> usage();
+	void clearUsage(PeerId peer, const std::vector<UsageKind> &kinds);
+	[[nodiscard]] std::vector<const Record*> deletedIn(PeerId peer);
+	void clearDeleted(PeerId peer);
+	[[nodiscard]] HistoryItem *findCopy(PeerId peer, MsgId original) const;
+
 private:
 	void readIndex();
 	void writeIndex();
@@ -425,7 +529,17 @@ private:
 		const Record &record,
 		PhotoData *photo,
 		DocumentData *document);
-	[[nodiscard]] HistoryItem *findCopy(PeerId peer, MsgId original) const;
+	[[nodiscard]] Storage::Cache::Database &media();
+	void storeMedia(PeerId peer, MsgId id, Data::Media *media);
+	void stored(
+		PeerId peer,
+		MsgId id,
+		Storage::Cache::Key key,
+		Storage::Cache::Database::TaggedValue &&value);
+	void dropStored(Record &record);
+	void restoreCopy(not_null<History*> history, const Record &record);
+	void restored(PeerId peer, MsgId id);
+	void removeMedia(PeerId peer, Record &record);
 
 	const not_null<Main::Session*> _session;
 	const QString _folder;
@@ -433,6 +547,7 @@ private:
 	rpl::variable<Saving::Settings> _settings;
 	base::flat_map<PeerId, Chat> _chats;
 	base::flat_map<not_null<const HistoryItem*>, Copy> _copies;
+	std::optional<Storage::DatabasePointer> _media;
 	base::flat_map<PeerId, TimeId> _cleared;
 	base::flat_set<PeerId> _dirty;
 	bool _indexDirty = false;
@@ -552,11 +667,11 @@ void State::load(PeerId peer, Chat &chat) {
 	auto version = quint32();
 	auto count = quint32();
 	file.stream >> version >> count;
-	if (version != kChatVersion) {
+	if (!version || version > kChatVersion) {
 		return;
 	}
 	for (auto i = quint32(); i != count; ++i) {
-		auto record = ReadRecord(file.stream);
+		auto record = ReadRecord(file.stream, version);
 		if (!record) {
 			LOG(("TGHub Error: Bad saved message record."));
 			return;
@@ -633,9 +748,15 @@ void State::cleanup() {
 
 void State::forget(PeerId peer, MsgId original) {
 	const auto i = _chats.find(peer);
-	if (i == end(_chats) || !i->second.records.remove(original)) {
+	if (i == end(_chats)) {
 		return;
 	}
+	const auto j = i->second.records.find(original);
+	if (j == end(i->second.records)) {
+		return;
+	}
+	dropStored(j->second);
+	i->second.records.erase(j);
 	changed(peer);
 	if (const auto copy = findCopy(peer, original)) {
 		_copies.remove(copy);
@@ -689,19 +810,31 @@ HistoryItem *State::createCopy(
 		.postAuthor = record.postAuthor,
 		.groupedId = record.groupedId ? (record.groupedId ^ kGroupSalt) : 0,
 	};
+	auto text = record.text;
+	if (record.flags & RecordFlag::MediaRemoved) {
+		auto removed = TextWithEntities{ Text(Phrase::MediaRemoved) };
+		removed.entities.push_back(
+			EntityInText(EntityType::Italic, 0, removed.text.size()));
+		if (!text.text.isEmpty()) {
+			removed.append(u"\n"_q).append(text);
+		}
+		text = std::move(removed);
+		photo = nullptr;
+		document = nullptr;
+	}
 	const auto result = photo
 		? history->makeMessage(
 			std::move(fields),
 			not_null<PhotoData*>(photo),
-			record.text)
+			text)
 		: document
 		? history->makeMessage(
 			std::move(fields),
 			not_null<DocumentData*>(document),
-			record.text)
+			text)
 		: history->makeMessage(
 			std::move(fields),
-			record.text,
+			text,
 			MTP_messageMediaEmpty());
 	_copies.emplace(result, Copy{
 		.peer = history->peer->id,
@@ -760,7 +893,13 @@ void State::deleted(
 		record.groupedId = item->groupId().raw();
 		const auto media = item->media();
 		record.media = withMedia ? SerializeMedia(media) : QByteArray();
+		record.kind = record.media.isEmpty()
+			? UsageKind::Text
+			: KindOf(media);
 		changed(peer->id);
+		if (!record.media.isEmpty()) {
+			storeMedia(peer->id, item->id, media);
+		}
 
 		if (!findCopy(peer->id, item->id)) {
 			const auto photo = (withMedia && media) ? media->photo() : nullptr;
@@ -790,6 +929,9 @@ void State::cleared(not_null<History*> history) {
 	auto &chat = this->chat(peer);
 	if (chat.records.empty()) {
 		return;
+	}
+	for (auto &[id, record] : chat.records) {
+		dropStored(record);
 	}
 	chat.records.clear();
 	changed(peer);
@@ -863,13 +1005,196 @@ void State::restore(not_null<History*> history) {
 	for (const auto &[id, record] : chat.records) {
 		if (!record.deleted || findCopy(peer, id)) {
 			continue;
+		} else if (record.stored.empty()) {
+			restoreCopy(history, record);
+			continue;
 		}
-		const auto media = DeserializeMedia(_session, record.media);
-		[[maybe_unused]] const auto copy = createCopy(
-			history,
-			record,
-			media.photo,
-			media.document);
+		// The bytes go back to the cache before the copy asks for them.
+		const auto weak = base::make_weak(this);
+		const auto left = std::make_shared<int>(int(record.stored.size()));
+		const auto done = [=] {
+			crl::on_main(weak, [=] {
+				if (!--*left) {
+					restored(peer, id);
+				}
+			});
+		};
+		for (const auto &stored : record.stored) {
+			const auto key = stored.key;
+			media().getWithTag(key, [=](
+					Storage::Cache::Database::TaggedValue &&value) {
+				if (value.bytes.isEmpty()) {
+					done();
+					return;
+				}
+				crl::on_main(weak, [=, value = std::move(value)]() mutable {
+					_session->data().cache().putIfEmpty(
+						key,
+						std::move(value),
+						[=](Storage::Cache::Error) { done(); });
+				});
+			});
+		}
+	}
+}
+
+void State::restoreCopy(not_null<History*> history, const Record &record) {
+	const auto media = (record.flags & RecordFlag::MediaRemoved)
+		? ReadMedia()
+		: DeserializeMedia(_session, record.media);
+	[[maybe_unused]] const auto copy = createCopy(
+		history,
+		record,
+		media.photo,
+		media.document);
+}
+
+void State::restored(PeerId peer, MsgId id) {
+	const auto &records = chat(peer).records;
+	const auto i = records.find(id);
+	if (i == end(records) || !i->second.deleted || findCopy(peer, id)) {
+		return;
+	}
+	const auto history = _session->data().history(peer);
+	restoreCopy(history, i->second);
+	history->checkLocalMessages();
+}
+
+Storage::Cache::Database &State::media() {
+	if (!_media) {
+		auto settings = Storage::Cache::Database::Settings();
+		settings.clearOnWrongKey = true;
+		settings.totalSizeLimit = 0;
+		settings.totalTimeLimit = 0;
+		settings.maxDataSize = Storage::kMaxFileInMemory;
+		_media.emplace(Core::App().databases().get(
+			_folder + u"media"_q,
+			settings));
+		(*_media)->open(_session->local().cacheKey());
+	}
+	return **_media;
+}
+
+void State::storeMedia(PeerId peer, MsgId id, Data::Media *media) {
+	const auto weak = base::make_weak(this);
+	for (const auto &key : CacheKeys(media)) {
+		_session->data().cache().getWithTag(key, [=](
+				Storage::Cache::Database::TaggedValue &&value) {
+			if (value.bytes.isEmpty()) {
+				return;
+			}
+			crl::on_main(weak, [=, value = std::move(value)]() mutable {
+				stored(peer, id, key, std::move(value));
+			});
+		});
+	}
+}
+
+void State::stored(
+		PeerId peer,
+		MsgId id,
+		Storage::Cache::Key key,
+		Storage::Cache::Database::TaggedValue &&value) {
+	auto &records = chat(peer).records;
+	const auto i = records.find(id);
+	if (i == end(records)
+		|| !i->second.deleted
+		|| (i->second.flags & RecordFlag::MediaRemoved)
+		|| ranges::contains(i->second.stored, key, &Stored::key)) {
+		return;
+	}
+	i->second.stored.push_back({ key, value.bytes.size() });
+	media().put(key, std::move(value));
+	changed(peer);
+}
+
+void State::dropStored(Record &record) {
+	for (const auto &stored : base::take(record.stored)) {
+		media().remove(stored.key);
+	}
+}
+
+void State::removeMedia(PeerId peer, Record &record) {
+	if (record.media.isEmpty()) {
+		return;
+	}
+	dropStored(record);
+	record.media = QByteArray();
+	record.flags |= RecordFlag::MediaRemoved;
+	changed(peer);
+	if (const auto copy = findCopy(peer, record.id)) {
+		_copies.remove(copy);
+		const auto history = copy->history();
+		copy->destroy();
+		restoreCopy(history, record);
+		history->checkLocalMessages();
+	}
+}
+
+std::vector<ChatUsage> State::usage() {
+	auto result = std::vector<ChatUsage>();
+	for (auto &[peer, chat] : _chats) {
+		if (!chat.loaded) {
+			load(peer, chat);
+		}
+		auto entry = ChatUsage{ .peer = peer };
+		for (const auto &[id, record] : chat.records) {
+			for (const auto &stored : record.stored) {
+				entry.sizes[int(record.kind)] += stored.size;
+			}
+			entry.sizes[int(UsageKind::Text)] += TextSize(record);
+		}
+		if (entry.total() > 0) {
+			result.push_back(entry);
+		}
+	}
+	ranges::sort(result, ranges::greater(), &ChatUsage::total);
+	return result;
+}
+
+void State::clearUsage(PeerId peer, const std::vector<UsageKind> &kinds) {
+	const auto text = ranges::contains(kinds, UsageKind::Text);
+	auto peers = std::vector<PeerId>();
+	for (const auto &[id, chat] : _chats) {
+		if (!peer || id == peer) {
+			peers.push_back(id);
+		}
+	}
+	for (const auto id : peers) {
+		auto &chat = this->chat(id);
+		auto forgotten = std::vector<MsgId>();
+		for (auto &[msgId, record] : chat.records) {
+			if (text) {
+				forgotten.push_back(msgId);
+			} else if (ranges::contains(kinds, record.kind)) {
+				removeMedia(id, record);
+			}
+		}
+		for (const auto msgId : forgotten) {
+			forget(id, msgId);
+		}
+	}
+}
+
+std::vector<const Record*> State::deletedIn(PeerId peer) {
+	auto result = std::vector<const Record*>();
+	for (const auto &[id, record] : chat(peer).records) {
+		if (record.deleted) {
+			result.push_back(&record);
+		}
+	}
+	return result;
+}
+
+void State::clearDeleted(PeerId peer) {
+	auto forgotten = std::vector<MsgId>();
+	for (const auto &[id, record] : chat(peer).records) {
+		if (record.deleted) {
+			forgotten.push_back(id);
+		}
+	}
+	for (const auto id : forgotten) {
+		forget(peer, id);
 	}
 }
 
@@ -914,6 +1239,10 @@ void State::removeVersion(not_null<const HistoryItem*> item, int index) {
 void ShowVersions(
 	std::shared_ptr<Ui::Show> show,
 	not_null<const HistoryItem*> item);
+
+void ShowDeleted(
+	not_null<Window::SessionController*> controller,
+	not_null<PeerData*> peer);
 
 [[nodiscard]] QString DeletedLabel(const Saving::Settings &settings) {
 	const auto &label = settings.deletedLabel;
@@ -1125,7 +1454,172 @@ void AddMessageActions(
 	}
 }
 
+void AddChatActions(
+		const Ui::Menu::MenuCallback &addAction,
+		not_null<Window::SessionController*> controller,
+		not_null<PeerData*> peer) {
+	const auto state = Lookup(&peer->session());
+	if (!state || state->deletedIn(peer->id).empty()) {
+		return;
+	}
+	addAction(Text(Phrase::DeletedMessages), [=] {
+		ShowDeleted(controller, peer);
+	}, &st::menuIconArchive);
+}
+
+std::vector<ChatUsage> CollectUsage(not_null<Main::Session*> session) {
+	const auto state = Lookup(session);
+	return state ? state->usage() : std::vector<ChatUsage>();
+}
+
+void ClearUsage(
+		not_null<Main::Session*> session,
+		PeerId peer,
+		const std::vector<UsageKind> &kinds) {
+	if (const auto state = Lookup(session)) {
+		state->clearUsage(peer, kinds);
+	}
+}
+
 namespace {
+
+[[nodiscard]] Phrase KindPhrase(UsageKind kind) {
+	switch (kind) {
+	case UsageKind::Photo: return Phrase::UsagePhotos;
+	case UsageKind::Video: return Phrase::UsageVideos;
+	case UsageKind::File: return Phrase::UsageFiles;
+	case UsageKind::Voice: return Phrase::UsageVoice;
+	case UsageKind::Music: return Phrase::UsageMusic;
+	case UsageKind::Gif: return Phrase::UsageGifs;
+	case UsageKind::Text: return Phrase::UsageText;
+	}
+	Unexpected("Kind in KindPhrase.");
+}
+
+void ShowDeleted(
+		not_null<Window::SessionController*> controller,
+		not_null<PeerData*> peer) {
+	const auto session = &peer->session();
+	const auto peerId = peer->id;
+	const auto weak = base::make_weak(controller);
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(Value(Phrase::DeletedMessages));
+		box->setWidth(st::boxWideWidth);
+		const auto field = box->addRow(object_ptr<Ui::InputField>(
+			box,
+			st::defaultInputField,
+			Value(Phrase::Search)));
+		const auto list = box->addRow(
+			object_ptr<Ui::VerticalLayout>(box),
+			style::margins());
+		const auto fill = [=] {
+			list->clear();
+			const auto state = Lookup(session);
+			if (!state) {
+				return;
+			}
+			struct Entry {
+				MsgId id = 0;
+				TimeId date = 0;
+				QString author;
+				TextWithEntities text;
+			};
+			const auto query = field->getLastText().trimmed().toLower();
+			auto entries = std::vector<Entry>();
+			for (const auto record : state->deletedIn(peerId)) {
+				auto entry = Entry{
+					.id = record->id,
+					.date = record->date,
+					.author = session->data().peer(record->from)->name(),
+					.text = record->text,
+				};
+				if (entry.text.text.isEmpty()
+					&& record->kind != UsageKind::Text) {
+					entry.text = { Text(KindPhrase(record->kind)) };
+				}
+				if (!query.isEmpty()
+					&& !entry.text.text.toLower().contains(query)
+					&& !entry.author.toLower().contains(query)) {
+					continue;
+				}
+				entries.push_back(std::move(entry));
+			}
+			ranges::sort(entries, ranges::greater(), &Entry::id);
+			if (int(entries.size()) > kDeletedListLimit) {
+				entries.resize(kDeletedListLimit);
+			}
+			if (entries.empty()) {
+				list->add(
+					object_ptr<Ui::FlatLabel>(
+						list,
+						Value(Phrase::NoDeleted),
+						st::boxDividerLabel),
+					st::boxRowPadding);
+			}
+			for (const auto &entry : entries) {
+				Ui::AddSubsectionTitle(
+					list,
+					rpl::single(entry.author
+						+ u", "_q
+						+ langDateTimeFull(
+							base::unixtime::parse(entry.date))));
+				const auto label = list->add(
+					object_ptr<Ui::FlatLabel>(
+						list,
+						rpl::single(entry.text),
+						st::boxLabel),
+					st::boxRowPadding);
+				label->setSelectable(true);
+				const auto go = list->add(
+					object_ptr<Ui::LinkButton>(
+						list,
+						tr::lng_context_to_msg(tr::now)),
+					st::boxRowPadding);
+				const auto id = entry.id;
+				go->setClickedCallback([=] {
+					const auto state = Lookup(session);
+					const auto copy = state
+						? state->findCopy(peerId, id)
+						: nullptr;
+					const auto strong = weak.get();
+					if (!strong) {
+						return;
+					}
+					box->closeBox();
+					strong->showPeerHistory(
+						peerId,
+						Window::SectionShow::Way::Forward,
+						copy ? copy->id : id);
+				});
+				Ui::AddSkip(list);
+			}
+			list->resizeToWidth(list->width());
+		};
+		fill();
+		field->changes() | rpl::on_next(fill, field->lifetime());
+		box->setFocusCallback([=] {
+			field->setFocusFast();
+		});
+		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+		box->addLeftButton(Value(Phrase::ClearDeleted), [=] {
+			const auto weakBox = QPointer<Ui::GenericBox>(box.get());
+			box->uiShow()->show(Ui::MakeConfirmBox({
+				.text = Value(Phrase::ClearDeletedSure),
+				.confirmed = [=](Fn<void()> close) {
+					if (const auto state = Lookup(session)) {
+						state->clearDeleted(peerId);
+					}
+					close();
+					if (weakBox) {
+						weakBox->closeBox();
+					}
+				},
+				.confirmText = tr::lng_box_delete(),
+				.confirmStyle = &st::attentionBoxButton,
+			}));
+		});
+	}));
+}
 
 void ShowVersions(
 		std::shared_ptr<Ui::Show> show,

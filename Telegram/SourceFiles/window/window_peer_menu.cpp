@@ -106,6 +106,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_common.h"
 #include "support/support_helper.h"
+#include "tghub/tghub_message_history.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/feature_list.h"
 #include "ui/controls/userpic_button.h"
@@ -2014,6 +2015,7 @@ void Filler::fillHistoryActions() {
 	addExportChat();
 	addTranslate();
 	addReport();
+	TGHub::MessageHistory::AddChatActions(_addAction, _controller, _peer);
 	addClearHistory();
 	addDeleteChat();
 	addLeaveChat();
