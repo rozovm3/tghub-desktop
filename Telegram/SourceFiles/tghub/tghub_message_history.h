@@ -109,7 +109,10 @@ private:
 
 };
 
-// I cleared the history or deleted the chat locally: forget the chat.
+// I cleared the history, deleted the chat or left it. What is kept stays
+// (as in AyuGram): the copies come back in the chat, only "Clear deleted",
+// "Storage usage" and logging out erase them. What this deletes now isn't
+// kept.
 void Cleared(not_null<History*> history);
 
 // An edit of an existing message arrived, before it is applied.

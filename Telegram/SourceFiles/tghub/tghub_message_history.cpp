@@ -1656,16 +1656,13 @@ void State::deleted(
 
 void State::cleared(not_null<History*> history) {
 	const auto peer = history->peer->id;
+	// What my clearing deletes isn't kept for a minute.
 	_cleared[peer] = base::unixtime::now();
+
+	// What is kept stays: clearing takes the copies out of the history,
+	// they come back the next time it checks its local messages.
 	auto &chat = this->chat(peer);
-	if (chat.records.empty()) {
-		return;
-	}
-	for (auto &[id, record] : chat.records) {
-		dropStored(record);
-	}
-	chat.records.clear();
-	changed(peer);
+	chat.restored = false;
 }
 
 void State::edited(
