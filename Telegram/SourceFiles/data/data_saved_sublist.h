@@ -63,6 +63,8 @@ public:
 
 	[[nodiscard]] bool unreadCountKnown() const;
 	[[nodiscard]] int unreadCountCurrent() const;
+	// TGHub Ghost Mode v1.1: unread left after reading till this id.
+	[[nodiscard]] std::optional<int> tghubStillUnread(MsgId tillId) const;
 	[[nodiscard]] int displayedUnreadCount() const;
 	[[nodiscard]] rpl::producer<std::optional<int>> unreadCountValue() const;
 	void setUnreadMark(bool unread);

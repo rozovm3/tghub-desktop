@@ -10,9 +10,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer.h"
 #include "base/weak_ptr.h"
 #include "data/data_replies_list.h"
+#include "data/data_saved_messages.h"
+#include "data/data_saved_sublist.h"
+#include "data/data_thread.h"
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "history/history_unread_things.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
 #include "tghub/tghub_exceptions.h"
@@ -86,6 +90,16 @@ private:
 
 [[nodiscard]] Key KeyFor(not_null<const History*> history, MsgId rootId) {
 	return { history->peer->id, rootId };
+}
+
+[[nodiscard]] not_null<History*> HistoryOf(
+		not_null<const Data::SavedSublist*> sublist) {
+	return sublist->parent()->owningHistory();
+}
+
+// Topic root ids are positive, the direct messages of a user go below zero.
+[[nodiscard]] MsgId RootOf(not_null<const Data::SavedSublist*> sublist) {
+	return MsgId(-int64(sublist->sublistPeer()->id.value));
 }
 
 State::State(not_null<Main::Session*> session)
@@ -363,6 +377,85 @@ rpl::producer<> ShownValue(not_null<const History*> history, MsgId rootId) {
 		return state->shownValue(KeyFor(history, rootId));
 	}
 	return rpl::single(rpl::empty);
+}
+
+void Seen(
+		not_null<Data::SavedSublist*> sublist,
+		not_null<HistoryItem*> item) {
+	const auto history = HistoryOf(sublist);
+	const auto session = &history->session();
+	const auto state = Lookup(session);
+	if (!state
+		|| !sublist->inMonoforum()
+		|| !Ghost::HidesReadLocally(session, history->peer->id)
+		|| !item->isRegular()
+		|| !sublist->unreadCountKnown()
+		|| item->id <= sublist->computeInboxReadTillFull()) {
+		return;
+	}
+	const auto key = KeyFor(history, RootOf(sublist));
+	if (const auto mark = state->lookup(key); mark && mark->till >= item->id) {
+		return;
+	}
+	const auto still = sublist->tghubStillUnread(item->id);
+	if (!still) {
+		return;
+	}
+	const auto unread = sublist->unreadCountCurrent();
+	state->set(key, {
+		.till = item->id,
+		.hidden = std::max(unread - *still, 0),
+		.server = unread,
+	});
+}
+
+int Shown(not_null<const Data::SavedSublist*> sublist, int unread) {
+	return Shown(HistoryOf(sublist), RootOf(sublist), unread);
+}
+
+void UnreadCountChanging(
+		not_null<const Data::SavedSublist*> sublist,
+		int count) {
+	UnreadCountChanging(HistoryOf(sublist), RootOf(sublist), count);
+}
+
+rpl::producer<> ShownValue(not_null<const Data::SavedSublist*> sublist) {
+	return ShownValue(HistoryOf(sublist), RootOf(sublist));
+}
+
+bool HidesUnreadThings(
+		not_null<const History*> history,
+		MsgId rootId,
+		const HistoryUnreadThings::ConstProxy &things) {
+	const auto state = Lookup(&history->session());
+	const auto mark = state ? state->find(KeyFor(history, rootId)) : nullptr;
+	const auto count = things.count(0);
+	return mark
+		&& (count > 0)
+		&& (things.loadedCount() >= count)
+		&& (things.maxLoaded() <= mark->till);
+}
+
+bool ShowsMentions(not_null<const Data::Thread*> thread) {
+	const auto things = thread->unreadMentions();
+	return things.has() && !HidesUnreadThings(thread, things);
+}
+
+bool ShowsReactions(not_null<const Data::Thread*> thread) {
+	const auto things = thread->unreadReactions();
+	return things.has() && !HidesUnreadThings(thread, things);
+}
+
+bool HidesUnreadThings(
+		not_null<const Data::Thread*> thread,
+		const HistoryUnreadThings::ConstProxy &things) {
+	if (const auto sublist = thread->asSublist()) {
+		return HidesUnreadThings(HistoryOf(sublist), RootOf(sublist), things);
+	}
+	return HidesUnreadThings(
+		thread->owningHistory(),
+		thread->topicRootId(),
+		things);
 }
 
 } // namespace TGHub::HideRead

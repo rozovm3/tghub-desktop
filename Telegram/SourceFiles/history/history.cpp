@@ -2934,8 +2934,8 @@ Dialogs::UnreadState History::computeUnreadState() const {
 	result.messages = count;
 	result.chats = count ? 1 : 0;
 	result.marks = mark ? 1 : 0;
-	result.mentions = unreadMentions().has() ? 1 : 0;
-	result.reactions = unreadReactions().has() ? 1 : 0;
+	result.mentions = TGHub::HideRead::ShowsMentions(this) ? 1 : 0; // TGHub
+	result.reactions = TGHub::HideRead::ShowsReactions(this) ? 1 : 0;
 	result.polls = unreadPollVotes().has() ? 1 : 0;
 	result.messagesMuted = muted ? result.messages : 0;
 	result.chatsMuted = muted ? result.chats : 0;

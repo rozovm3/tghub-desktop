@@ -12,7 +12,13 @@ class HistoryItem;
 
 namespace Data {
 class RepliesList;
+class SavedSublist;
+class Thread;
 } // namespace Data
+
+namespace HistoryUnreadThings {
+class ConstProxy;
+} // namespace HistoryUnreadThings
 
 namespace Main {
 class Session;
@@ -55,12 +61,35 @@ void Seen(
 	MsgId rootId,
 	not_null<HistoryItem*> item);
 
+// The same in a channel's direct messages with one user (SavedSublist::
+// readTill). Their marks are kept as those of topics, under a root id of
+// their own.
+void Seen(
+	not_null<Data::SavedSublist*> sublist,
+	not_null<HistoryItem*> item);
+
 // The unread count to show for the server's count.
 [[nodiscard]] int Shown(not_null<const History*> history, int unread);
 [[nodiscard]] int Shown(
 	not_null<const History*> history,
 	MsgId rootId,
 	int unread);
+[[nodiscard]] int Shown(
+	not_null<const Data::SavedSublist*> sublist,
+	int unread);
+
+// Unread mentions or reactions all at or before the mark look read: the
+// chat list and the buttons in the corner of a chat don't show them.
+[[nodiscard]] bool HidesUnreadThings(
+	not_null<const History*> history,
+	MsgId rootId,
+	const HistoryUnreadThings::ConstProxy &things);
+[[nodiscard]] bool HidesUnreadThings(
+	not_null<const Data::Thread*> thread,
+	const HistoryUnreadThings::ConstProxy &things);
+// Has unread mentions / reactions to show: Dialogs::UnreadState flags.
+[[nodiscard]] bool ShowsMentions(not_null<const Data::Thread*> thread);
+[[nodiscard]] bool ShowsReactions(not_null<const Data::Thread*> thread);
 
 // Messages up to the result look read: the unread bar goes after it, the
 // chat opens after it.
@@ -78,6 +107,9 @@ void UnreadCountChanging(
 	not_null<const History*> history,
 	MsgId rootId,
 	int count);
+void UnreadCountChanging(
+	not_null<const Data::SavedSublist*> sublist,
+	int count);
 
 // Fires when Shown() of a topic or comments may have changed for another
 // reason than its server count: a new mark, "Don't read messages" turned
@@ -85,5 +117,7 @@ void UnreadCountChanging(
 [[nodiscard]] rpl::producer<> ShownValue(
 	not_null<const History*> history,
 	MsgId rootId);
+[[nodiscard]] rpl::producer<> ShownValue(
+	not_null<const Data::SavedSublist*> sublist);
 
 } // namespace TGHub::HideRead

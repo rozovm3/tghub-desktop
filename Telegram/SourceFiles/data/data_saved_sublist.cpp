@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_unread_things.h"
 #include "main/main_session.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_hide_read.h"
 #include "window/notifications_manager.h"
 
 #include <QtGui/QPainter>
@@ -531,6 +532,9 @@ MsgId SavedSublist::computeOutboxReadTillFull() const {
 }
 
 void SavedSublist::setUnreadCount(std::optional<int> count) {
+	if (count && inMonoforum()) { // TGHub Ghost Mode v1.1.
+		TGHub::HideRead::UnreadCountChanging(this, *count);
+	}
 	_unreadCount = count;
 	if (!count && !_readRequestTimer.isActive() && !_readRequestId) {
 		reloadUnreadCountIfNeeded();
@@ -562,7 +566,21 @@ rpl::producer<std::optional<int>> SavedSublist::unreadCountValue() const {
 }
 
 int SavedSublist::displayedUnreadCount() const {
-	return (_inboxReadTillId > 1) ? unreadCountCurrent() : 0;
+	return (_inboxReadTillId > 1)
+		? TGHub::HideRead::Shown(this, unreadCountCurrent())
+		: 0; // TGHub Ghost Mode v1.1.
+}
+
+std::optional<int> SavedSublist::tghubStillUnread(MsgId tillId) const {
+	return ComputeUnreadCountLocally(
+		tillId,
+		MsgId(1),
+		_list,
+		_skippedBefore,
+		_skippedAfter,
+		_fullCount.current(),
+		_unreadCount.current(),
+		_inboxReadTillId);
 }
 
 void SavedSublist::changeUnreadCountByMessage(MsgId id, int delta) {
@@ -602,6 +620,7 @@ void SavedSublist::requestUnreadCount() {
 
 void SavedSublist::readTill(not_null<HistoryItem*> item) {
 	if (TGHub::Ghost::HoldsAutoRead(item)) { // TGHub Ghost Mode.
+		TGHub::HideRead::Seen(this, item);
 		return;
 	}
 	readTill(item->id, item);
@@ -687,8 +706,10 @@ void SavedSublist::subscribeToUnreadChanges() {
 	if (!inMonoforum()) {
 		return;
 	}
-	_unreadCount.value(
-	) | rpl::map([=](std::optional<int> value) {
+	rpl::combine(
+		_unreadCount.value(),
+		TGHub::HideRead::ShownValue(this) // TGHub Ghost Mode v1.1.
+	) | rpl::map([=](std::optional<int> value, rpl::empty_value) {
 		return value ? displayedUnreadCount() : value;
 	}) | rpl::distinct_until_changed(
 	) | rpl::combine_previous(
@@ -1083,7 +1104,7 @@ Dialogs::UnreadState SavedSublist::unreadStateFor(
 	result.messages = count;
 	result.chats = count ? 1 : 0;
 	result.marks = mark ? 1 : 0;
-	result.reactions = unreadReactions().has() ? 1 : 0;
+	result.reactions = TGHub::HideRead::ShowsReactions(this) ? 1 : 0; // TGHub
 	result.messagesMuted = muted ? result.messages : 0;
 	result.chatsMuted = muted ? result.chats : 0;
 	result.marksMuted = muted ? result.marks : 0;

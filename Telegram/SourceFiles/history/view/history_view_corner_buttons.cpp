@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/widgets/shadow.h"
+#include "tghub/tghub_hide_read.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_widgets.h"
@@ -477,7 +478,10 @@ void CornerButtons::updateUnreadThingsVisibility() {
 			(count > 0) && _delegate->cornerButtonsUnreadMayBeShown());
 	};
 	if (_delegate->cornerButtonsHas(Type::Mentions)
-		&& unreadThings.trackMentions(thread)) {
+		&& unreadThings.trackMentions(thread)
+		&& !TGHub::HideRead::HidesUnreadThings( // TGHub Ghost Mode v1.1.
+			thread,
+			thread->unreadMentions())) {
 		if (const auto count = thread->unreadMentions().count(0)) {
 			_mentions.widget->setUnreadCount(count);
 			updateAccessibleDescription(_mentions);
@@ -490,7 +494,10 @@ void CornerButtons::updateUnreadThingsVisibility() {
 	}
 
 	if (_delegate->cornerButtonsHas(Type::Reactions)
-		&& unreadThings.trackReactions(thread)) {
+		&& unreadThings.trackReactions(thread)
+		&& !TGHub::HideRead::HidesUnreadThings( // TGHub Ghost Mode v1.1.
+			thread,
+			thread->unreadReactions())) {
 		if (const auto count = thread->unreadReactions().count(0)) {
 			_reactions.widget->setUnreadCount(count);
 			updateAccessibleDescription(_reactions);
