@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
+#include "tghub/tghub_exceptions.h"
 #include "tghub/tghub_lang.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/widgets/popup_menu.h"
@@ -242,12 +243,32 @@ void Toggle(not_null<Main::Session*> session) {
 	Set(session, settings.withGhostMode(!settings.active()));
 }
 
-bool HidesReadLocally(not_null<Main::Session*> session) {
+bool HoldsReads(not_null<Main::Session*> session, PeerId peer) {
+	using Choice = Exceptions::Choice;
+	switch (Exceptions::Get(session, peer, Exceptions::Kind::Reading)) {
+	case Choice::Never: return true;
+	case Choice::Always: return false;
+	case Choice::Default: break;
+	}
 	return Has(session, Option::DontReadMessages);
 }
 
-bool HidesTyping(not_null<Main::Session*> session) {
-	return Has(session, Option::DontSendTyping);
+bool HoldsReads(not_null<const History*> history) {
+	return HoldsReads(&history->session(), history->peer->id);
+}
+
+bool HidesReadLocally(not_null<Main::Session*> session, PeerId peer) {
+	return HoldsReads(session, peer);
+}
+
+bool HidesTyping(not_null<PeerData*> peer) {
+	using Choice = Exceptions::Choice;
+	switch (Exceptions::Get(peer, Exceptions::Kind::Typing)) {
+	case Choice::Never: return true;
+	case Choice::Always: return false;
+	case Choice::Default: break;
+	}
+	return Has(&peer->session(), Option::DontSendTyping);
 }
 
 bool HidesOnline(not_null<Main::Session*> session) {
@@ -259,7 +280,7 @@ bool HidesStoryView(not_null<Main::Session*> session) {
 }
 
 bool HidesListen(not_null<HistoryItem*> item) {
-	if (!Has(&item->history()->session(), Option::DontReadMessages)
+	if (!HoldsReads(item->history())
 		|| !item->isIncomingUnreadMedia()) {
 		return false;
 	}
@@ -269,8 +290,7 @@ bool HidesListen(not_null<HistoryItem*> item) {
 
 bool HoldsAutoRead(not_null<HistoryItem*> item) {
 	const auto history = item->history();
-	if (!Has(&history->session(), Option::DontReadMessages)
-		|| ManualRead::Active()) {
+	if (!HoldsReads(history) || ManualRead::Active()) {
 		return false;
 	}
 	if (!item->isRegular()) {
@@ -298,7 +318,18 @@ namespace {
 
 } // namespace
 
+// "Never read" reads only with "Read": not on actions either.
+[[nodiscard]] Exceptions::Choice ReadingException(
+		not_null<const History*> history) {
+	return Exceptions::Get(history->peer, Exceptions::Kind::Reading);
+}
+
 bool HoldsReadOnSend(not_null<History*> history) {
+	switch (ReadingException(history)) {
+	case Exceptions::Choice::Never: return true;
+	case Exceptions::Choice::Always: return false;
+	case Exceptions::Choice::Default: break;
+	}
 	const auto settings = Get(&history->session());
 	return (settings.options & Option::DontReadMessages)
 		&& !ReadsAfterAction(settings);
@@ -311,7 +342,8 @@ void AfterSent(not_null<Main::Session*> session) {
 void AfterReaction(not_null<HistoryItem*> item) {
 	const auto history = item->history();
 	const auto settings = Get(&history->session());
-	if ((settings.options & Option::DontReadMessages)
+	if ((ReadingException(history) == Exceptions::Choice::Default)
+		&& (settings.options & Option::DontReadMessages)
 		&& ReadsAfterAction(settings)) {
 		// What ApiWrap::sendAction reads when a message is sent.
 		const auto sublist = item->savedSublist();
@@ -407,7 +439,7 @@ void AddReadUntilAction(
 		|| !item->isRegular()
 		|| item->out()
 		|| item->history()->peer->isSelf()
-		|| !Has(&item->history()->session(), Option::DontReadMessages)) {
+		|| !HoldsReads(item->history())) {
 		return;
 	}
 	const auto session = &item->history()->session();

@@ -317,7 +317,7 @@ void EmojiInteractions::sendAccumulatedOutgoing(
 	}
 	if (bunch.interactions.empty()) {
 		return;
-	} else if (TGHub::Ghost::HidesTyping(_session)) { // TGHub Ghost Mode.
+	} else if (TGHub::Ghost::HidesTyping(item->history()->peer)) { // TGHub.
 		animations.erase(from, till);
 		return;
 	}
@@ -479,7 +479,7 @@ void EmojiInteractions::playStarted(not_null<PeerData*> peer, QString emoji) {
 	const auto now = crl::now();
 	if (i != end(map) && now - i->second < kAccumulateSeenRequests) {
 		return;
-	} else if (TGHub::Ghost::HidesTyping(_session)) { // TGHub Ghost Mode.
+	} else if (TGHub::Ghost::HidesTyping(peer)) { // TGHub Ghost Mode.
 		return;
 	}
 	_session->api().request(MTPmessages_SetTyping(

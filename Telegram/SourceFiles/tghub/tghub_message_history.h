@@ -150,7 +150,8 @@ void AddMessageActions(
 [[nodiscard]] std::unique_ptr<Media::Streaming::Loader> SavedFileLoader(
 	not_null<const DocumentData*> document);
 
-// "Deleted messages" in the chat menu, if the chat has some.
+// The "TGHub" submenu of the chat menu: "Deleted messages" if the chat has
+// some, the chat's exceptions (tghub_exceptions.h), "Clear deleted".
 void AddChatActions(
 	const Ui::Menu::MenuCallback &addAction,
 	not_null<Window::SessionController*> controller,

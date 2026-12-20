@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
+#include "tghub/tghub_exceptions.h"
 #include "tghub/tghub_ghost.h"
 
 #include <QtCore/QDataStream>
@@ -55,14 +56,15 @@ public:
 	[[nodiscard]] rpl::producer<> shownValue(const Key &key) const;
 
 private:
+	// Reads of the chat are held back, so its marks count.
+	[[nodiscard]] bool active(const Key &key) const;
 	void load();
 	void save();
-	void apply(bool active);
+	void apply();
 	void changeShown(const Key &key, Fn<void()> change);
 
 	const not_null<Main::Session*> _session;
 	base::flat_map<Key, Mark> _marks;
-	bool _active = false;
 	base::Timer _saveTimer;
 	rpl::event_stream<Key> _shownChanges;
 	rpl::lifetime _lifetime;
@@ -88,12 +90,21 @@ private:
 
 State::State(not_null<Main::Session*> session)
 : _session(session)
-, _active(Ghost::HidesReadLocally(session))
 , _saveTimer([=] { save(); }) {
 	load();
-	Ghost::Changed() | rpl::on_next([=] {
-		apply(Ghost::HidesReadLocally(_session));
+	rpl::merge(
+		Ghost::Changed(),
+		Exceptions::Changes(
+		) | rpl::filter([=](not_null<Main::Session*> changed) {
+			return (changed == _session);
+		}) | rpl::to_empty
+	) | rpl::on_next([=] {
+		apply();
 	}, _lifetime);
+}
+
+bool State::active(const Key &key) const {
+	return Ghost::HidesReadLocally(_session, key.first);
 }
 
 const Mark *State::find(const Key &key) const {
@@ -107,7 +118,7 @@ const Mark *State::lookup(const Key &key) const {
 }
 
 void State::set(const Key &key, Mark mark) {
-	mark.applied = _active;
+	mark.applied = active(key);
 	changeShown(key, [&] {
 		if (mark.hidden > 0) {
 			_marks[key] = mark;
@@ -143,12 +154,9 @@ rpl::producer<> State::shownValue(const Key &key) const {
 		}) | rpl::to_empty);
 }
 
-void State::apply(bool active) {
-	if (_active == active) {
-		return;
-	}
-	_active = active;
+void State::apply() {
 	for (auto &[key, mark] : _marks) {
+		const auto active = this->active(key);
 		if (mark.applied != active) {
 			const auto raw = &mark;
 			changeShown(key, [=] { raw->applied = active; });
@@ -196,14 +204,13 @@ void State::load() {
 			_marks.clear();
 			return;
 		} else if (hidden > 0) {
-			_marks.emplace(
-				Key{ DeserializePeerId(peer), MsgId(root) },
-				Mark{
-					.till = MsgId(till),
-					.hidden = hidden,
-					.server = server,
-					.applied = _active,
-				});
+			const auto key = Key{ DeserializePeerId(peer), MsgId(root) };
+			_marks.emplace(key, Mark{
+				.till = MsgId(till),
+				.hidden = hidden,
+				.server = server,
+				.applied = active(key),
+			});
 		}
 	}
 }
@@ -241,7 +248,7 @@ void SeenNow(not_null<HistoryItem*> item) {
 	const auto session = &history->session();
 	const auto state = Lookup(session);
 	if (!state
-		|| !Ghost::HidesReadLocally(session)
+		|| !Ghost::HidesReadLocally(session, history->peer->id)
 		|| !item->isRegular()
 		|| history->isForum()
 		|| history->amMonoforumAdmin()
@@ -277,7 +284,8 @@ void Start(not_null<Main::Session*> session) {
 
 void Seen(not_null<HistoryItem*> item) {
 	const auto session = &item->history()->session();
-	if (!Ghost::HidesReadLocally(session) || !item->isRegular()) {
+	const auto peer = item->history()->peer->id;
+	if (!Ghost::HidesReadLocally(session, peer) || !item->isRegular()) {
 		return;
 	}
 	const auto id = item->fullId();
@@ -296,7 +304,7 @@ void Seen(
 	const auto session = &history->session();
 	const auto state = Lookup(session);
 	if (!state
-		|| !Ghost::HidesReadLocally(session)
+		|| !Ghost::HidesReadLocally(session, history->peer->id)
 		|| !item->isRegular()
 		|| !replies->unreadCountKnown()
 		|| item->id <= replies->computeInboxReadTillFull()) {

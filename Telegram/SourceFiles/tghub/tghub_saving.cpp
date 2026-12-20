@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
+#include "tghub/tghub_exceptions.h"
 
 #include <QtCore/QDataStream>
 
@@ -125,7 +126,8 @@ Kind KindOf(not_null<PeerData*> peer) {
 		: Kind::Groups;
 }
 
-bool SavesDeleted(not_null<PeerData*> peer) {
+// The general settings, without the exception of the chat.
+[[nodiscard]] bool SavesDeletedByDefault(not_null<PeerData*> peer) {
 	const auto flags = Get(&peer->session()).flags;
 	if (!Has(flags, Flag::Deleted)) {
 		return false;
@@ -140,7 +142,7 @@ bool SavesDeleted(not_null<PeerData*> peer) {
 	Unexpected("Kind in Saving::SavesDeleted.");
 }
 
-bool SavesEdits(not_null<PeerData*> peer) {
+[[nodiscard]] bool SavesEditsByDefault(not_null<PeerData*> peer) {
 	const auto flags = Get(&peer->session()).flags;
 	if (!Has(flags, Flag::Edits)) {
 		return false;
@@ -155,10 +157,39 @@ bool SavesEdits(not_null<PeerData*> peer) {
 	Unexpected("Kind in Saving::SavesEdits.");
 }
 
+[[nodiscard]] Exceptions::Choice Exception(not_null<PeerData*> peer) {
+	return Exceptions::Get(peer, Exceptions::Kind::Saving);
+}
+
+bool SavesDeleted(not_null<PeerData*> peer) {
+	switch (Exception(peer)) {
+	case Exceptions::Choice::Never: return false;
+	case Exceptions::Choice::Always: return true;
+	case Exceptions::Choice::Default: break;
+	}
+	return SavesDeletedByDefault(peer);
+}
+
+bool KeepsForMe(not_null<PeerData*> peer) {
+	return (Exception(peer) == Exceptions::Choice::Always)
+		|| SavesDeletedByDefault(peer);
+}
+
+bool SavesEdits(not_null<PeerData*> peer) {
+	switch (Exception(peer)) {
+	case Exceptions::Choice::Never: return false;
+	case Exceptions::Choice::Always: return true;
+	case Exceptions::Choice::Default: break;
+	}
+	return SavesEditsByDefault(peer);
+}
+
 bool SavesMedia(not_null<PeerData*> peer) {
 	const auto flags = Get(&peer->session()).flags;
 	if (!Has(flags, Flag::Media)) {
 		return false;
+	} else if (Exception(peer) == Exceptions::Choice::Always) {
+		return true;
 	} else if (peer->isUser()) {
 		return Has(flags, Flag::MediaPrivate);
 	}

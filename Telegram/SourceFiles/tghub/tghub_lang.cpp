@@ -362,6 +362,46 @@ QString Text(Phrase phrase) {
 		return pick(
 			"По чатам",
 			"By chat");
+	case Phrase::ExceptionSaving:
+		return pick(
+			"Сохранение",
+			"Saving");
+	case Phrase::ExceptionReading:
+		return pick(
+			"Чтение",
+			"Reading");
+	case Phrase::ExceptionTyping:
+		return pick(
+			"Печатает",
+			"Typing");
+	case Phrase::ExceptionDefault:
+		return pick(
+			"По умолчанию",
+			"Default");
+	case Phrase::ExceptionSavingNever:
+		return pick(
+			"Не сохранять",
+			"Don't save");
+	case Phrase::ExceptionSavingAlways:
+		return pick(
+			"Всегда сохранять",
+			"Always save");
+	case Phrase::ExceptionReadingNever:
+		return pick(
+			"Никогда не читать",
+			"Never read");
+	case Phrase::ExceptionReadingAlways:
+		return pick(
+			"Всегда читать",
+			"Always read");
+	case Phrase::ExceptionTypingNever:
+		return pick(
+			"Никогда не отправлять",
+			"Never send");
+	case Phrase::ExceptionTypingAlways:
+		return pick(
+			"Всегда отправлять",
+			"Always send");
 	}
 	Unexpected("Phrase in TGHub::Text.");
 }

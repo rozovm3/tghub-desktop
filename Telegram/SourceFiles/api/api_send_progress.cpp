@@ -113,7 +113,7 @@ void SendProgressManager::send(const Key &key, int progress) {
 	if (skipRequest(key)) {
 		return;
 	} else if (key.type != SendProgressType::Speaking
-		&& TGHub::Ghost::HidesTyping(_session)) { // TGHub Ghost Mode.
+		&& TGHub::Ghost::HidesTyping(key.history->peer)) { // TGHub Ghost Mode.
 		return;
 	}
 	using Type = SendProgressType;

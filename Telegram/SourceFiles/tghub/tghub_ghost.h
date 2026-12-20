@@ -100,9 +100,16 @@ void Toggle(not_null<Main::Session*> session);
 
 // Hooks.
 
-// SendProgressManager and emoji interactions: don't send this status.
-// Speaking in a group call is never hidden.
-[[nodiscard]] bool HidesTyping(not_null<Main::Session*> session);
+// SendProgressManager and emoji interactions: don't send this status to
+// this chat, by DontSendTyping or the chat's exception. Speaking in a
+// group call is never hidden.
+[[nodiscard]] bool HidesTyping(not_null<PeerData*> peer);
+
+// Reads of this chat are held back: by DontReadMessages, or by the chat's
+// exception, "never read" or "always read" (tghub_exceptions.h). Every
+// check about reading messages below goes by this.
+[[nodiscard]] bool HoldsReads(not_null<Main::Session*> session, PeerId peer);
+[[nodiscard]] bool HoldsReads(not_null<const History*> history);
 
 // Updates::updateOnline: the app counts as not in use, so neither
 // account.updateStatus(offline: false) nor its periodic repeats are sent,
@@ -115,8 +122,10 @@ void Toggle(not_null<Main::Session*> session);
 [[nodiscard]] bool HidesStoryView(not_null<Main::Session*> session);
 
 // Ghost Mode v1.1 "Hide read locally" (tghub_hide_read.h): always while
-// DontReadMessages is on, with no switch of its own, as in AyuGram.
-[[nodiscard]] bool HidesReadLocally(not_null<Main::Session*> session);
+// reads of the chat are held back, with no switch of its own, as in AyuGram.
+[[nodiscard]] bool HidesReadLocally(
+	not_null<Main::Session*> session,
+	PeerId peer);
 
 // ApiWrap::markContentsRead: a voice or round video message listened to
 // is marked listened on this device only. View-once and timed media still
@@ -130,7 +139,7 @@ void Toggle(not_null<Main::Session*> session);
 [[nodiscard]] bool HoldsAutoRead(not_null<HistoryItem*> item);
 
 // Sending or forwarding into a chat reads it in upstream: in ghost only
-// with "Read on interaction" (on by default).
+// with "Read on interaction" (on by default), never with "never read".
 [[nodiscard]] bool HoldsReadOnSend(not_null<History*> history);
 
 // "Go offline automatically": a sent message or reaction shows the account

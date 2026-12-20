@@ -42,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_encryption.h"
 #include "storage/serialize_document.h"
 #include "storage/storage_account.h"
+#include "tghub/tghub_exceptions.h"
 #include "tghub/tghub_lang.h"
 #include "tghub/tghub_saving.h"
 #include "ui/boxes/confirm_box.h"
@@ -1497,7 +1498,9 @@ void State::deleted(
 		} else if (!item->isRegular()
 			|| item->isService()
 			|| item->isSponsored()
-			|| !Saving::SavesDeleted(peer)) {
+			|| !(byMe
+				? Saving::KeepsForMe(peer)
+				: Saving::SavesDeleted(peer))) {
 			continue;
 		} else if (const auto i = _cleared.find(peer->id)
 			; i != end(_cleared) && i->second + kClearedSuppress > now) {
@@ -2285,7 +2288,7 @@ bool CanKeepForMe(
 		if (!item
 			|| !item->isRegular()
 			|| item->isService()
-			|| !Saving::SavesDeleted(item->history()->peer)) {
+			|| !Saving::KeepsForMe(item->history()->peer)) {
 			return false;
 		}
 	}
@@ -2439,12 +2442,42 @@ void AddChatActions(
 		not_null<Window::SessionController*> controller,
 		not_null<PeerData*> peer) {
 	const auto state = Lookup(&peer->session());
-	if (!state || state->deletedIn(peer->id).empty()) {
+	const auto deleted = state && !state->deletedIn(peer->id).empty();
+	if (!deleted && peer->isSelf()) {
 		return;
 	}
-	addAction(Text(Phrase::DeletedMessages), [=] {
-		ShowDeleted(controller, peer);
-	}, &st::menuIconArchive);
+	const auto session = &peer->session();
+	const auto peerId = peer->id;
+	addAction(Ui::Menu::MenuCallback::Args{
+		.text = u"TGHub"_q,
+		.handler = nullptr,
+		.icon = &st::menuIconStealth,
+		.fillSubmenu = [&](not_null<Ui::PopupMenu*> menu) {
+			if (deleted) {
+				menu->addAction(Text(Phrase::DeletedMessages), [=] {
+					ShowDeleted(controller, peer);
+				}, &st::menuIconArchive);
+			}
+			Exceptions::FillMenu(menu, peer);
+			if (!deleted) {
+				return;
+			}
+			const auto show = controller->uiShow();
+			menu->addAction(Text(Phrase::ClearDeleted), [=] {
+				show->show(Ui::MakeConfirmBox({
+					.text = Value(Phrase::ClearDeletedSure),
+					.confirmed = [=](Fn<void()> close) {
+						if (const auto state = Lookup(session)) {
+							state->clearDeleted(peerId);
+						}
+						close();
+					},
+					.confirmText = tr::lng_box_delete(),
+					.confirmStyle = &st::attentionBoxButton,
+				}));
+			}, &st::menuIconDelete);
+		},
+	});
 }
 
 std::vector<ChatUsage> CollectUsage(not_null<Main::Session*> session) {

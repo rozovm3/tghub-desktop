@@ -97,9 +97,14 @@ void Set(not_null<Main::Session*> session, const Settings &settings);
 
 [[nodiscard]] Kind KindOf(not_null<PeerData*> peer);
 
-// Whether a deleted or edited message of this chat is kept, and its media.
+// Whether a deleted or edited message of this chat is kept, and its media,
+// with the exception of the chat (tghub_exceptions.h).
 [[nodiscard]] bool SavesDeleted(not_null<PeerData*> peer);
 [[nodiscard]] bool SavesEdits(not_null<PeerData*> peer);
 [[nodiscard]] bool SavesMedia(not_null<PeerData*> peer);
+
+// "Delete for everyone, keep for me": the general settings or "Always
+// save", whatever else the exception of the chat says.
+[[nodiscard]] bool KeepsForMe(not_null<PeerData*> peer);
 
 } // namespace TGHub::Saving

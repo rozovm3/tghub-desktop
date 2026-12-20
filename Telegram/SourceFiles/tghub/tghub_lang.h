@@ -100,6 +100,16 @@ enum class Phrase {
 	ClearSelectedSure,
 	UsageEmpty,
 	UsageByChat,
+	ExceptionSaving,
+	ExceptionReading,
+	ExceptionTyping,
+	ExceptionDefault,
+	ExceptionSavingNever,
+	ExceptionSavingAlways,
+	ExceptionReadingNever,
+	ExceptionReadingAlways,
+	ExceptionTypingNever,
+	ExceptionTypingAlways,
 };
 
 [[nodiscard]] QString Text(Phrase phrase);
