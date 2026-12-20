@@ -293,8 +293,8 @@ QString Text(Phrase phrase) {
 			"Received {date}");
 	case Phrase::CurrentVersion:
 		return pick(
-			"Сейчас",
-			"Now");
+			"Текущая",
+			"Current");
 	case Phrase::MarkViewed:
 		return pick(
 			"Отметить просмотренным",

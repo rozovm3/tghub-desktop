@@ -2947,6 +2947,8 @@ void ShowVersions(
 				VersionsDelegate>(controller, [=] {
 					box->update();
 				});
+			// A version shows when an edit replaced it, as this app got it
+			// (as AyuGram), the current one is marked so.
 			const auto addVersion = [&](
 					TextWithEntities text,
 					TimeId date,
@@ -2954,10 +2956,15 @@ void ShowVersions(
 					bool mediaRemoved,
 					const std::vector<SavedReaction> *reactions,
 					int index) {
+				const auto when = langDateTimeFull(
+					base::unixtime::parse(date));
 				Ui::AddSubsectionTitle(
 					content,
-					rpl::single(
-						langDateTimeFull(base::unixtime::parse(date))));
+					rpl::single((index >= 0)
+						? when
+						: (Text(Phrase::CurrentVersion)
+							+ QString::fromUtf8(" \xC2\xB7 ")
+							+ when)));
 				const auto copied = text;
 				const auto made = MakeItem(history, {
 					.id = history->nextNonHistoryEntryId(),
@@ -3012,7 +3019,7 @@ void ShowVersions(
 						media.document));
 				addVersion(
 					version.text,
-					version.date,
+					version.replaced ? version.replaced : version.date,
 					media,
 					version.mediaRemoved || !kept,
 					&version.reactions,
@@ -3023,9 +3030,11 @@ void ShowVersions(
 			const auto now = SaveReactions(item);
 			addVersion(
 				item->originalText(),
-				edited ? edited->date : (versions.empty()
-					? item->date()
-					: versions.back().replaced),
+				(!versions.empty() && versions.back().replaced)
+					? versions.back().replaced
+					: edited
+					? edited->date
+					: item->date(),
 				ReadMedia{
 					.photo = media ? media->photo() : nullptr,
 					.document = media ? media->document() : nullptr,
