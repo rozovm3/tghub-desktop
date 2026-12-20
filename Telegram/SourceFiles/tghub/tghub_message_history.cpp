@@ -1590,7 +1590,10 @@ void State::deleted(
 		}
 		const auto &settings = this->settings();
 		const auto formatting = (settings.flags & Saving::Flag::Formatting);
-		const auto withMedia = Saving::SavesMedia(peer);
+		// Self-destructing media follows only "Save deleted" (as AyuGram).
+		const auto selfDestructing = item->media()
+			&& item->media()->ttlSeconds();
+		const auto withMedia = selfDestructing || Saving::SavesMedia(peer);
 		noteKind(peer);
 		auto &chat = this->chat(peer->id);
 		auto &record = chat.records[item->id];
