@@ -79,8 +79,8 @@ using namespace Storage::details;
 namespace {
 
 const auto kIndexName = u"index"_q;
-constexpr auto kIndexVersion = quint32(1);
-constexpr auto kChatVersion = quint32(3);
+constexpr auto kIndexVersion = quint32(2);
+constexpr auto kChatVersion = quint32(4);
 constexpr auto kSaveDelay = crl::time(1000);
 constexpr auto kTranslucentOpacity = 0.5;
 constexpr auto kCleanupDelay = crl::time(10 * 1000);
@@ -89,7 +89,6 @@ constexpr auto kCleanupPeriod = crl::time(24 * 60 * 60 * 1000);
 constexpr auto kClearedSuppress = TimeId(60);
 constexpr auto kDeletedListLimit = 200;
 constexpr auto kFileChunk = int64(64) * Media::Streaming::Loader::kPartSize;
-constexpr auto kStreamedSlice = int64(64) * Media::Streaming::Loader::kPartSize;
 constexpr auto kChunkTag = uint64(0x5447480000000000ULL);
 // Copies of one album share a group of their own, apart from the rest
 // of the album that is still there.
@@ -174,10 +173,14 @@ struct Record {
 	std::vector<Stored> stored;
 	std::vector<SavedReaction> reactions;
 	std::optional<Forward> forward;
+	int views = 0;
+	TimeId editDate = 0;
 };
 
 struct Chat {
 	Storage::FileKey file = 0;
+	// Known from the loaded chat, kept in the index.
+	std::optional<Saving::Kind> kind;
 	bool loaded = false;
 	bool restored = false;
 	base::flat_map<MsgId, Record> records;
@@ -469,6 +472,7 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 	}
 	WriteReactions(stream, record.reactions);
 	WriteForward(stream, record.forward);
+	stream << qint32(record.views) << qint32(record.editDate);
 }
 
 [[nodiscard]] std::optional<Record> ReadRecord(
@@ -557,6 +561,16 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 			return std::nullopt;
 		}
 	}
+	if (version > 3) {
+		auto views = qint32();
+		auto editDate = qint32();
+		stream >> views >> editDate;
+		if (stream.status() != QDataStream::Ok) {
+			return std::nullopt;
+		}
+		result.views = std::max(views, 0);
+		result.editDate = editDate;
+	}
 	result.id = id;
 	result.date = date;
 	result.changed = changed;
@@ -620,6 +634,24 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 		return UsageKind::Music;
 	}
 	return UsageKind::File;
+}
+
+// The bytes without which the media can't be shown or opened here, so a
+// copy without them would download it from the server. None for a sticker:
+// stickers are not copied.
+[[nodiscard]] std::optional<Storage::Cache::Key> MainKey(
+		PhotoData *photo,
+		DocumentData *document) {
+	if (photo) {
+		return photo->location(Data::PhotoSize::Large).file().cacheKey();
+	} else if (document && !document->sticker()) {
+		return document->cacheKey();
+	}
+	return std::nullopt;
+}
+
+[[nodiscard]] bool HasMedia(Data::Media *media) {
+	return media && (media->photo() || media->document());
 }
 
 [[nodiscard]] std::vector<Storage::Cache::Key> CacheKeys(Data::Media *media) {
@@ -877,7 +909,8 @@ struct ItemDescriptor {
 	PhotoData *photo = nullptr;
 	DocumentData *document = nullptr;
 	const std::vector<SavedReaction> *reactions = nullptr;
-	bool grouped = false;
+	// A copy in the chat, not a version in "Edit history".
+	bool copy = false;
 };
 
 // The message as the server would send it, so that the forward header,
@@ -894,7 +927,10 @@ struct ItemDescriptor {
 		? descriptor.reactions
 		: nullptr;
 	const auto reply = ReplyToMTP(record);
-	const auto groupedId = (descriptor.grouped && record.groupedId)
+	const auto copy = descriptor.copy;
+	const auto views = copy ? record.views : 0;
+	const auto editDate = copy ? record.editDate : TimeId();
+	const auto groupedId = (copy && record.groupedId)
 		? (record.groupedId ^ kGroupSalt)
 		: uint64();
 	using Flag = MTPDmessage::Flag;
@@ -907,7 +943,9 @@ struct ItemDescriptor {
 			? Flag::f_reply_to
 			: Flag())
 		| (record.forward ? Flag::f_fwd_from : Flag())
-		| (reactions ? Flag::f_reactions : Flag());
+		| (reactions ? Flag::f_reactions : Flag())
+		| (views ? Flag::f_views : Flag())
+		| (editDate ? Flag::f_edit_date : Flag());
 	const auto data = MTP_message(
 		MTP_flags(flags),
 		MTP_int(0), // id
@@ -928,10 +966,10 @@ struct ItemDescriptor {
 		MTP_messageMediaEmpty(),
 		MTPReplyMarkup(),
 		MTPVector<MTPMessageEntity>(),
-		MTPint(), // views
+		MTP_int(views),
 		MTPint(), // forwards
 		MTPMessageReplies(),
-		MTPint(), // edit_date
+		MTP_int(editDate),
 		MTP_string(record.postAuthor),
 		MTP_long(groupedId),
 		(reactions ? ReactionsToMTP(*reactions) : MTPMessageReactions()),
@@ -997,6 +1035,13 @@ public:
 	[[nodiscard]] HistoryItem *findCopy(PeerId peer, MsgId original) const;
 
 	void putBack(const Record &record, Fn<void()> done);
+	// The media of the message or of a version can be shown from what we
+	// keep, without the server.
+	[[nodiscard]] bool mediaKept(
+		const Record &record,
+		TimeId version,
+		PhotoData *photo,
+		DocumentData *document) const;
 	void registerFiles(PeerId peer, const Record &record);
 	[[nodiscard]] auto fileLoader(not_null<const DocumentData*> document)
 	-> std::unique_ptr<Media::Streaming::Loader>;
@@ -1008,6 +1053,8 @@ private:
 	[[nodiscard]] Chat &chat(PeerId peer);
 	void load(PeerId peer, Chat &chat);
 	void changed(PeerId peer);
+	void noteKind(not_null<PeerData*> peer);
+	[[nodiscard]] Saving::Kind kindOf(PeerId peer, const Chat &chat) const;
 	void save();
 	void cleanup();
 	void forget(PeerId peer, MsgId original);
@@ -1024,19 +1071,17 @@ private:
 		MsgId id,
 		Data::Media *media,
 		UsageKind kind,
-		TimeId version);
+		TimeId version,
+		Fn<void(bool kept)> known);
+	void mediaKnown(PeerId peer, MsgId id, TimeId version, bool kept);
+	void mediaLost(Record &record, PeerId peer, TimeId version);
 	void storeUncached(
 		PeerId peer,
 		MsgId id,
 		not_null<DocumentData*> document,
 		UsageKind kind,
-		TimeId version);
-	void storeStreamed(
-		PeerId peer,
-		MsgId id,
-		not_null<DocumentData*> document,
-		UsageKind kind,
-		TimeId version);
+		TimeId version,
+		Fn<void(bool kept)> known);
 	void storeFile(std::shared_ptr<FileCopy> copy, int index);
 	void chunkStored(std::shared_ptr<FileCopy> copy, int index, int64 size);
 	void dropFile(std::shared_ptr<FileCopy> copy);
@@ -1047,7 +1092,12 @@ private:
 		Storage::Cache::Database::TaggedValue &&value);
 	void dropStored(Record &record);
 	void release(const std::vector<Stored> &entries);
-	void restoreCopy(not_null<History*> history, const Record &record);
+	// Without the bytes of its media the copy shows that the media was
+	// removed, unless they are known to be on their way (kept).
+	void restoreCopy(
+		not_null<History*> history,
+		const Record &record,
+		bool kept = false);
 	void restored(PeerId peer, MsgId id);
 	void replaceCopy(PeerId peer, const Record &record);
 
@@ -1292,18 +1342,28 @@ void State::readIndex() {
 	auto version = quint32();
 	auto count = quint32();
 	file.stream >> version >> count;
-	if (version != kIndexVersion || file.stream.status() != QDataStream::Ok) {
+	if (!version
+		|| version > kIndexVersion
+		|| file.stream.status() != QDataStream::Ok) {
 		return;
 	}
 	for (auto i = quint32(); i != count; ++i) {
 		auto peer = quint64();
 		auto key = quint64();
+		auto kind = qint32(-1);
 		file.stream >> peer >> key;
+		if (version > 1) {
+			file.stream >> kind;
+		}
 		if (file.stream.status() != QDataStream::Ok) {
 			LOG(("TGHub Error: Could not read the message history index."));
 			return;
 		}
-		_chats[DeserializePeerId(peer)].file = key;
+		auto &chat = _chats[DeserializePeerId(peer)];
+		chat.file = key;
+		if (kind >= 0 && kind <= int(Saving::Kind::Channels)) {
+			chat.kind = Saving::Kind(kind);
+		}
 	}
 }
 
@@ -1315,13 +1375,14 @@ void State::writeIndex() {
 			++count;
 		}
 	}
-	auto data = EncryptedDescriptor(8 + count * 16);
+	auto data = EncryptedDescriptor(8 + count * 20);
 	data.stream << kIndexVersion << count;
 	for (const auto &[peer, chat] : _chats) {
 		if (chat.file) {
 			data.stream
 				<< quint64(SerializePeerId(peer))
-				<< quint64(chat.file);
+				<< quint64(chat.file)
+				<< qint32(chat.kind ? int(*chat.kind) : -1);
 		}
 	}
 	auto file = FileWriteDescriptor(kIndexName, _folder);
@@ -1361,6 +1422,25 @@ void State::load(PeerId peer, Chat &chat) {
 		const auto id = record->id;
 		chat.records.emplace(id, std::move(*record));
 	}
+}
+
+void State::noteKind(not_null<PeerData*> peer) {
+	if (!peer->isMinimalLoaded()) {
+		return;
+	}
+	auto &chat = _chats[peer->id];
+	const auto kind = Saving::KindOf(peer);
+	if (chat.kind != kind) {
+		chat.kind = kind;
+		_indexDirty = true;
+		_saveTimer.callOnce(kSaveDelay);
+	}
+}
+
+Saving::Kind State::kindOf(PeerId peer, const Chat &chat) const {
+	return chat.kind
+		? *chat.kind
+		: Saving::KindOf(_session->data().peer(peer));
 }
 
 void State::changed(PeerId peer) {
@@ -1408,8 +1488,7 @@ void State::cleanup() {
 	const auto &settings = this->settings();
 	const auto now = base::unixtime::now();
 	for (auto &[peer, chat] : _chats) {
-		const auto days = settings.retention(Saving::KindOf(
-			_session->data().peer(peer)));
+		const auto days = settings.retention(kindOf(peer, chat));
 		if (!days) {
 			continue;
 		} else if (!chat.loaded) {
@@ -1470,7 +1549,7 @@ HistoryItem *State::createCopy(
 		.photo = removed ? nullptr : photo,
 		.document = removed ? nullptr : document,
 		.reactions = &record.reactions,
-		.grouped = true,
+		.copy = true,
 	});
 	_copies.emplace(result, Copy{
 		.peer = history->peer->id,
@@ -1512,6 +1591,7 @@ void State::deleted(
 		const auto &settings = this->settings();
 		const auto formatting = (settings.flags & Saving::Flag::Formatting);
 		const auto withMedia = Saving::SavesMedia(peer);
+		noteKind(peer);
 		auto &chat = this->chat(peer->id);
 		auto &record = chat.records[item->id];
 		record.id = item->id;
@@ -1530,6 +1610,11 @@ void State::deleted(
 		}
 		record.groupedId = item->groupId().raw();
 		record.forward = SaveForward(item);
+		record.views = std::max(item->viewsCount(), 0);
+		const auto edited = item->Get<HistoryMessageEdited>();
+		record.editDate = (edited && !item->hideEditedBadge())
+			? edited->date
+			: TimeId();
 		record.reactions = (settings.flags & Saving::Flag::Reactions)
 			? SaveReactions(item)
 			: std::vector<SavedReaction>();
@@ -1538,27 +1623,31 @@ void State::deleted(
 		record.kind = record.media.isEmpty()
 			? UsageKind::Text
 			: KindOf(media);
-		changed(peer->id);
-		if (!record.media.isEmpty()) {
-			storeMedia(peer->id, item->id, media, record.kind, 0);
+		if (!withMedia && HasMedia(media)) {
+			record.flags |= RecordFlag::MediaRemoved;
 		}
-
-		if (!findCopy(peer->id, item->id)) {
-			const auto photo = (withMedia && media) ? media->photo() : nullptr;
-			const auto document = (withMedia && media)
-				? media->document()
-				: nullptr;
-			if (!withMedia && media && (media->photo() || media->document())
-				&& record.text.text.isEmpty()) {
-				record.text = media->notificationText();
-			}
+		changed(peer->id);
+		if (findCopy(peer->id, item->id)) {
+			continue;
+		} else if (record.media.isEmpty()) {
 			[[maybe_unused]] const auto copy = createCopy(
 				history,
 				record,
-				photo,
-				document);
+				nullptr,
+				nullptr);
 			histories.emplace(history);
+			continue;
 		}
+		// The copy shows the media only if its bytes are kept: what wasn't
+		// downloaded must not be downloaded from the copy.
+		const auto weak = base::make_weak(this);
+		const auto peerId = peer->id;
+		const auto id = item->id;
+		storeMedia(peerId, id, media, record.kind, 0, [=](bool kept) {
+			if (const auto strong = weak.get()) {
+				strong->mediaKnown(peerId, id, 0, kept);
+			}
+		});
 	}
 	for (const auto &history : histories) {
 		history->checkLocalMessages();
@@ -1605,6 +1694,7 @@ void State::edited(
 	const auto &settings = this->settings();
 	const auto formatting = (settings.flags & Saving::Flag::Formatting);
 	const auto media = Saving::SavesMedia(peer) ? item->media() : nullptr;
+	noteKind(peer);
 	auto &chat = this->chat(peer->id);
 	auto &record = chat.records[item->id];
 	const auto edited = item->Get<HistoryMessageEdited>();
@@ -1637,12 +1727,21 @@ void State::edited(
 	changed(peer->id);
 	if (mediaChanged && media) {
 		// A caption edit keeps the media, it is still in the message.
+		const auto weak = base::make_weak(this);
+		const auto peerId = peer->id;
+		const auto id = item->id;
+		const auto version = record.changed;
 		storeMedia(
-			peer->id,
-			item->id,
+			peerId,
+			id,
 			media,
 			record.versions.back().kind,
-			record.changed);
+			version,
+			[=](bool kept) {
+				if (const auto strong = weak.get()) {
+					strong->mediaKnown(peerId, id, version, kept);
+				}
+			});
 	}
 }
 
@@ -1671,6 +1770,7 @@ void State::restore(not_null<History*> history) {
 	if (chat.restored) {
 		return;
 	}
+	noteKind(history->peer);
 	chat.restored = true;
 	auto now = false;
 	for (const auto &[id, record] : chat.records) {
@@ -1747,10 +1847,23 @@ void State::registerFiles(PeerId peer, const Record &record) {
 	}
 }
 
-void State::restoreCopy(not_null<History*> history, const Record &record) {
-	const auto media = (record.flags & RecordFlag::MediaRemoved)
+void State::restoreCopy(
+		not_null<History*> history,
+		const Record &record,
+		bool kept) {
+	const auto peer = history->peer->id;
+	auto media = (record.flags & RecordFlag::MediaRemoved)
 		? ReadMedia()
 		: DeserializeMedia(_session, record.media);
+	if ((media.photo || media.document)
+		&& !kept
+		&& !mediaKept(record, 0, media.photo, media.document)) {
+		auto &records = chat(peer).records;
+		if (const auto i = records.find(record.id); i != end(records)) {
+			mediaLost(i->second, peer, 0);
+		}
+		media = ReadMedia();
+	}
 	registerFiles(history->peer->id, record);
 	[[maybe_unused]] const auto copy = createCopy(
 		history,
@@ -1800,24 +1913,29 @@ bool State::wants(PeerId peer, MsgId id, TimeId version) {
 	});
 }
 
-// The cache first, then the downloaded file of any size, then what
-// streaming has left in the cache of big files.
+// The cache first, then the downloaded file of any size. What streaming
+// left in the cache of big files is not a whole file: not kept.
 void State::storeMedia(
 		PeerId peer,
 		MsgId id,
 		Data::Media *media,
 		UsageKind kind,
-		TimeId version) {
+		TimeId version,
+		Fn<void(bool kept)> known) {
 	const auto weak = base::make_weak(this);
 	const auto document = media ? media->document() : nullptr;
-	const auto main = (document && !document->sticker())
-		? document->cacheKey()
-		: Storage::Cache::Key();
+	const auto main = MainKey(media ? media->photo() : nullptr, document);
+	if (!main) {
+		known(true);
+	} else if (!main->valid()) {
+		known(false);
+	}
 	for (const auto &key : CacheKeys(media)) {
 		_session->data().cache().getWithTag(key, [=](
 				Storage::Cache::Database::TaggedValue &&value) {
 			const auto empty = value.bytes.isEmpty();
 			crl::on_main(weak, [=, value = std::move(value)]() mutable {
+				const auto isMain = main && (key == *main);
 				if (!empty) {
 					stored(peer, id, {
 						.key = key,
@@ -1826,8 +1944,13 @@ void State::storeMedia(
 						.kind = kind,
 						.version = version,
 					}, std::move(value));
-				} else if (key == main) {
-					storeUncached(peer, id, document, kind, version);
+					if (isMain) {
+						known(true);
+					}
+				} else if (isMain && document) {
+					storeUncached(peer, id, document, kind, version, known);
+				} else if (isMain) {
+					known(false);
 				}
 			});
 		});
@@ -1839,12 +1962,14 @@ void State::storeUncached(
 		MsgId id,
 		not_null<DocumentData*> document,
 		UsageKind kind,
-		TimeId version) {
+		TimeId version,
+		Fn<void(bool kept)> known) {
 	const auto file = LocalFile(document);
 	if (file.isEmpty()) {
-		storeStreamed(peer, id, document, kind, version);
+		known(false);
 		return;
 	}
+	known(true);
 	storeFile(std::make_shared<FileCopy>(FileCopy{
 		.peer = peer,
 		.id = id,
@@ -1856,36 +1981,86 @@ void State::storeUncached(
 	}), 0);
 }
 
-void State::storeStreamed(
-		PeerId peer,
-		MsgId id,
-		not_null<DocumentData*> document,
-		UsageKind kind,
-		TimeId version) {
-	const auto base = document->bigFileBaseCacheKey();
-	if (!base.valid() || document->size <= 0) {
+void State::mediaKnown(PeerId peer, MsgId id, TimeId version, bool kept) {
+	auto &records = chat(peer).records;
+	const auto i = records.find(id);
+	if (i == end(records)) {
 		return;
 	}
-	const auto weak = base::make_weak(this);
-	const auto slices = int(document->size / kStreamedSlice) + 1;
-	for (auto i = 0; i <= slices; ++i) {
-		const auto key = Storage::Cache::Key{ base.high, base.low + i };
-		_session->data().cacheBigFile().getWithTag(key, [=](
-				Storage::Cache::Database::TaggedValue &&value) {
-			if (value.bytes.isEmpty()) {
-				return;
-			}
-			crl::on_main(weak, [=, value = std::move(value)]() mutable {
-				stored(peer, id, {
-					.key = key,
-					.size = value.bytes.size(),
-					.in = StoredIn::BigCache,
-					.kind = kind,
-					.version = version,
-				}, std::move(value));
-			});
-		});
+	auto &record = i->second;
+	if (version) {
+		if (!kept) {
+			mediaLost(record, peer, version);
+		}
+		return;
+	} else if (!record.deleted) {
+		return;
+	} else if (!kept) {
+		mediaLost(record, peer, 0);
 	}
+	if (const auto copy = findCopy(peer, id)) {
+		if (!kept) {
+			replaceCopy(peer, record);
+		}
+		return;
+	}
+	const auto history = _session->data().history(peer);
+	restoreCopy(history, record, kept);
+	history->checkLocalMessages();
+}
+
+// What is kept of the media goes, the copy or the version shows that the
+// media was removed.
+void State::mediaLost(Record &record, PeerId peer, TimeId version) {
+	if (version) {
+		const auto j = ranges::find(record.versions, version, &Version::replaced);
+		if (j == end(record.versions) || j->mediaRemoved) {
+			return;
+		}
+		j->media = QByteArray();
+		j->mediaRemoved = true;
+	} else if (record.flags & RecordFlag::MediaRemoved) {
+		return;
+	} else {
+		record.media = QByteArray();
+		record.flags |= RecordFlag::MediaRemoved;
+	}
+	auto &stored = record.stored;
+	auto removed = std::vector<Stored>();
+	for (const auto &entry : stored) {
+		if (entry.version == version) {
+			removed.push_back(entry);
+		}
+	}
+	stored.erase(
+		ranges::remove(stored, version, &Stored::version),
+		end(stored));
+	release(removed);
+	changed(peer);
+}
+
+bool State::mediaKept(
+		const Record &record,
+		TimeId version,
+		PhotoData *photo,
+		DocumentData *document) const {
+	const auto main = MainKey(photo, document);
+	if (!main) {
+		return true;
+	} else if (!main->valid()) {
+		return false;
+	}
+	auto chunks = int64();
+	for (const auto &stored : record.stored) {
+		if (stored.in == StoredIn::Cache && stored.key == *main) {
+			return true;
+		} else if (stored.in == StoredIn::File
+			&& document
+			&& stored.key.low == uint64(document->id)) {
+			chunks += stored.size;
+		}
+	}
+	return document && (document->size > 0) && (chunks == document->size);
 }
 
 // A downloaded file of any size goes in chunks, one at a time.
@@ -1974,6 +2149,7 @@ void State::dropFile(std::shared_ptr<FileCopy> copy) {
 		changed(copy->peer);
 		release(removed);
 	}
+	mediaKnown(copy->peer, copy->id, copy->version, false);
 }
 
 void State::stored(
@@ -2062,7 +2238,7 @@ std::vector<ChatUsage> State::usage() {
 		if (!chat.loaded) {
 			load(peer, chat);
 		}
-		auto entry = ChatUsage{ .peer = peer };
+		auto entry = ChatUsage{ .peer = peer, .kind = kindOf(peer, chat) };
 		for (const auto &[id, record] : chat.records) {
 			for (const auto &stored : record.stored) {
 				entry.sizes[int(stored.kind)] += stored.size;
@@ -2815,11 +2991,19 @@ void ShowVersions(
 			const auto &versions = record->versions;
 			for (auto i = 0; i != int(versions.size()); ++i) {
 				const auto &version = versions[i];
+				const auto media = DeserializeMedia(session, version.media);
+				const auto alive = Lookup(session);
+				const auto kept = (!media.photo && !media.document)
+					|| (alive && alive->mediaKept(
+						*record,
+						version.replaced,
+						media.photo,
+						media.document));
 				addVersion(
 					version.text,
 					version.date,
-					DeserializeMedia(session, version.media),
-					version.mediaRemoved,
+					media,
+					version.mediaRemoved || !kept,
 					&version.reactions,
 					i);
 			}

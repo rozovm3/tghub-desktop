@@ -1917,6 +1917,7 @@ void Filler::fillChatsListActions() {
 	addNewMembers();
 	addBoostChat();
 	addVideoChat();
+	TGHub::MessageHistory::AddChatActions(_addAction, _controller, _peer);
 	_addAction(PeerMenuCallback::Args{ .isSeparator = true });
 	addReport();
 	if (_peer->asChannel()->amIn()) {

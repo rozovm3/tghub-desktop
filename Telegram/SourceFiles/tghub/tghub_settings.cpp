@@ -993,7 +993,7 @@ void SetupStorageUsage(
 			auto first = true;
 			for (const auto &chat : usage) {
 				const auto peer = session->data().peer(chat.peer);
-				if (Saving::KindOf(peer) != kind) {
+				if (chat.kind != kind) {
 					continue;
 				} else if (base::take(first)) {
 					Ui::AddSkip(inner);

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "data/data_msg_id.h"
+#include "tghub/tghub_saving.h"
 
 class DocumentData;
 class History;
@@ -62,6 +63,9 @@ inline constexpr auto kUsageKindCount = 7;
 
 struct ChatUsage {
 	PeerId peer = 0;
+	// As the chat was when its messages were kept: a channel that isn't
+	// loaded now would look like a group.
+	Saving::Kind kind = Saving::Kind::Private;
 	std::array<int64, kUsageKindCount> sizes = {};
 
 	[[nodiscard]] int64 total() const {

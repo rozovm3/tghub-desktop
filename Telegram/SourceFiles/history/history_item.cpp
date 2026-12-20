@@ -3562,6 +3562,8 @@ bool HistoryItem::canDelete() const {
 	}
 	if (isWelcomeTemplate()) {
 		return CanEditPeerInfo(_history->peer);
+	} else if (TGHub::MessageHistory::IsCopy(this)) {
+		return true; // TGHub: a kept copy goes only from this device.
 	}
 	auto channel = _history->peer->asChannel();
 	if (!channel) {
