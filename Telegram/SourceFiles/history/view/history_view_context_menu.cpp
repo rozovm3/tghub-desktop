@@ -1393,12 +1393,14 @@ void AddTopMessageActions(
 	AddFactcheckAction(menu, request, list);
 	AddPinMessageAction(menu, request, list);
 	AddViewStatisticsAction(menu, request, list);
-	TGHub::Ghost::AddReadUntilAction( // TGHub Ghost Mode: "Read".
-		menu,
-		request.item,
-		crl::guard(list, [=](not_null<HistoryItem*> item) {
-			list->delegate()->listMarkReadTill(item);
-		}));
+	if (TGHub::Ghost::ReadsInList(list->delegate()->listContext())) {
+		TGHub::Ghost::AddReadUntilAction( // TGHub Ghost Mode: "Read".
+			menu,
+			request.item,
+			crl::guard(list, [=](not_null<HistoryItem*> item) {
+				list->delegate()->listMarkReadTill(item);
+			}));
+	}
 	TGHub::MessageHistory::AddMessageActions(
 		menu,
 		request.item,

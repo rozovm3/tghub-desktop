@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "base/weak_ptr.h"
 #include "core/application.h"
+#include "data/components/ephemeral_messages.h"
 #include "data/data_forum_topic.h"
 #include "data/data_groups.h"
 #include "data/data_histories.h"
@@ -23,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "history/view/history_view_element.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
 #include "tghub/tghub_exceptions.h"
@@ -62,6 +64,7 @@ constexpr auto kOfflineAfterSent = crl::time(500);
 constexpr auto kOfflineAfterReaction = crl::time(2000);
 
 int ManualReadDepth = 0;
+int EphemeralSendDepth = 0;
 
 [[nodiscard]] rpl::event_stream<not_null<Main::Session*>> &Changes() {
 	static auto result = rpl::event_stream<not_null<Main::Session*>>();
@@ -325,6 +328,9 @@ namespace {
 }
 
 bool HoldsReadOnSend(not_null<History*> history) {
+	if (ManualRead::Active()) {
+		return false;
+	}
 	switch (ReadingException(history)) {
 	case Exceptions::Choice::Never: return true;
 	case Exceptions::Choice::Always: return false;
@@ -332,7 +338,7 @@ bool HoldsReadOnSend(not_null<History*> history) {
 	}
 	const auto settings = Get(&history->session());
 	return (settings.options & Option::DontReadMessages)
-		&& !ReadsAfterAction(settings);
+		&& (!ReadsAfterAction(settings) || EphemeralSend::Active());
 }
 
 void AfterSent(not_null<Main::Session*> session) {
@@ -365,8 +371,9 @@ void ApplyToSend(Api::SendAction &action) {
 	if (!settings.useScheduledMessages
 		|| !settings.active()
 		|| peer->isSelf()
-		|| peer->isBot()
 		|| peer->isMonoforum()
+		|| peer->session().ephemeralMessages().isEphemeralBotReply(
+			action.replyTo.messageId)
 		|| peer->starsPerMessageChecked() > 0
 		|| options.scheduled
 		|| options.shortcutId
@@ -379,6 +386,40 @@ void ApplyToSend(Api::SendAction &action) {
 	}
 	options.scheduled = base::unixtime::now() + kScheduleDelay;
 	options.tghubDelayed = true;
+}
+
+[[nodiscard]] bool HasEphemeral(
+		const std::vector<not_null<HistoryItem*>> &items) {
+	return ranges::any_of(items, [](not_null<HistoryItem*> item) {
+		return item->isEphemeral();
+	});
+}
+
+void ApplyToForward(
+		Api::SendAction &action,
+		const std::vector<not_null<HistoryItem*>> &items) {
+	if (!HasEphemeral(items)) {
+		ApplyToSend(action);
+	}
+}
+
+void ApplyToShare(
+		const std::vector<not_null<Data::Thread*>> &threads,
+		const std::vector<not_null<HistoryItem*>> &items,
+		Api::SendOptions &options) {
+	if (threads.empty() || HasEphemeral(items)) {
+		return;
+	}
+	auto delayed = Api::SendOptions();
+	for (const auto &thread : threads) {
+		auto action = Api::SendAction(thread, options);
+		ApplyToSend(action);
+		if (!action.options.tghubDelayed) {
+			return;
+		}
+		delayed = action.options;
+	}
+	options = delayed;
 }
 
 bool SendsSilent(not_null<PeerData*> peer) {
@@ -429,6 +470,30 @@ ManualRead::~ManualRead() {
 
 bool ManualRead::Active() {
 	return (ManualReadDepth > 0);
+}
+
+EphemeralSend::EphemeralSend(bool ephemeral) : _ephemeral(ephemeral) {
+	if (_ephemeral) {
+		++EphemeralSendDepth;
+	}
+}
+
+EphemeralSend::~EphemeralSend() {
+	if (_ephemeral) {
+		--EphemeralSendDepth;
+	}
+}
+
+bool EphemeralSend::Active() {
+	return (EphemeralSendDepth > 0);
+}
+
+bool ReadsInList(HistoryView::Context context) {
+	using Context = HistoryView::Context;
+	return (context == Context::History)
+		|| (context == Context::Replies)
+		|| (context == Context::Monoforum)
+		|| (context == Context::SavedSublist);
 }
 
 void AddReadUntilAction(

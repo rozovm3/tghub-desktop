@@ -1697,6 +1697,7 @@ void Manager::notificationActionActivated(
 	if (Core::App().passcodeLocked()) {
 		return;
 	} else if (actionId == u"markAsRead"_q) {
+		const auto manual = TGHub::Ghost::ManualRead(); // TGHub: reads.
 		notificationReplied(id, {});
 		return;
 	}

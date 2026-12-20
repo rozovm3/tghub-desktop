@@ -82,10 +82,11 @@ QString Text(Phrase phrase) {
 		return pick(
 			"Пока режим призрака включён, сообщения уходят отложенными на "
 			"12 секунд, с файлами дольше: сама отправка не показывает вас "
-			"«в сети». Не действует в Избранном и в чатах с ботами.",
+			"«в сети». Не действует в Избранном и для эфемерных сообщений "
+			"ботам.",
 			"While Ghost Mode is on, messages go out scheduled 12 seconds "
 			"ahead, longer with files, so sending them does not show you "
-			"online. Not in Saved Messages or chats with bots.");
+			"online. Not in Saved Messages or for ephemeral bot messages.");
 	case Phrase::SendWithoutSound:
 		return pick("Отправлять без звука", "Send without sound");
 	case Phrase::SendWithoutSoundNever:

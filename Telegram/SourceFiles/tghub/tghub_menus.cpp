@@ -40,17 +40,16 @@ void AddMainMenuToggle(
 		Value(Phrase::GhostMode),
 		st::mainMenuButton,
 		{ &st::menuIconStealth });
+	// The switch shows only what the settings say: with every option
+	// locked a click changes nothing, so the switch doesn't move either.
 	button->toggleOn(Ghost::Value(
 		session
 	) | rpl::map([](const Ghost::Settings &settings) {
 		return settings.active();
-	}));
-	button->toggledChanges(
-	) | rpl::filter([=](bool toggled) {
-		return (toggled != Ghost::Get(session).active());
-	}) | rpl::on_next([=] {
+	}), true);
+	button->addClickHandler([=] {
 		Ghost::Toggle(session);
-	}, button->lifetime());
+	});
 }
 
 rpl::producer<QString> TrayToggleText(rpl::producer<> updates) {

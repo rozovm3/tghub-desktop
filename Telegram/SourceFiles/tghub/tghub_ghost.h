@@ -15,7 +15,16 @@ class PeerData;
 
 namespace Api {
 struct SendAction;
+struct SendOptions;
 } // namespace Api
+
+namespace Data {
+class Thread;
+} // namespace Data
+
+namespace HistoryView {
+enum class Context : char;
+} // namespace HistoryView
 
 namespace Main {
 class Session;
@@ -159,9 +168,24 @@ void AfterReaction(not_null<HistoryItem*> item);
 // message field (HistoryWidget / ChatWidget::prepareSendAction) or as a
 // reply to a notification goes out scheduled 12 s ahead, marked with
 // SendOptions::tghubDelayed, so sending it doesn't show the account online.
-// Not in Saved Messages, chats with bots, channel direct messages, paid
-// messages, already scheduled ones, quick replies and view-once media.
+// Not in Saved Messages, channel direct messages, for a reply to an
+// ephemeral bot message, paid messages, already scheduled ones, quick
+// replies and view-once media. An ephemeral command message to a bot is
+// sent by EphemeralMessages before scheduling is looked at.
 void ApplyToSend(Api::SendAction &action);
+
+// ApiWrap::forwardMessages (the Forward box, a forward draft): the same,
+// unless an ephemeral message is forwarded.
+void ApplyToForward(
+	Api::SendAction &action,
+	const std::vector<not_null<HistoryItem*>> &items);
+
+// The share box (ShareBox::DefaultForwardCallback): its options go to every
+// chosen chat, so they are delayed when every one of them would be.
+void ApplyToShare(
+	const std::vector<not_null<Data::Thread*>> &threads,
+	const std::vector<not_null<HistoryItem*>> &items,
+	Api::SendOptions &options);
 
 // ShouldSendSilent, which every way of sending asks: "Send without sound",
 // never / in Ghost Mode / always. A choice made when sending wins.
@@ -177,13 +201,33 @@ void ApplyToSend(Api::SendAction &action);
 	const Api::SendAction &action,
 	const Ui::PreparedList &list);
 
-// While alive, HoldsAutoRead() lets reading through: the "Read" action.
+// While alive, HoldsAutoRead() and HoldsReadOnSend() let reading through:
+// the "Read" action and "Mark as read" in a notification.
 class ManualRead final {
 public:
 	ManualRead();
 	~ManualRead();
 
 	[[nodiscard]] static bool Active();
+
+};
+
+// A message list of this kind reads what it shows: the chat, a topic,
+// comments, a channel's direct messages. Not pinned messages, polls,
+// previews, scheduled messages and the like, where "Read" would do nothing.
+[[nodiscard]] bool ReadsInList(HistoryView::Context context);
+
+// While alive and made with true, the message being sent is an ephemeral
+// one to a bot: "Read on interaction" doesn't read the chat for it.
+class EphemeralSend final {
+public:
+	explicit EphemeralSend(bool ephemeral);
+	~EphemeralSend();
+
+	[[nodiscard]] static bool Active();
+
+private:
+	const bool _ephemeral = false;
 
 };
 

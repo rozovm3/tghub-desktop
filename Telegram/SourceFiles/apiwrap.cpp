@@ -4118,6 +4118,7 @@ FullMsgId ApiWrap::forwardMessages(
 		Fn<void(const MessageIdsList&)> sentCallback) {
 	Expects(!draft.items.empty());
 
+	TGHub::Ghost::ApplyToForward(action, draft.items); // TGHub Ghost Mode.
 	auto &histories = _session->data().histories();
 
 	for (auto i = begin(draft.items); i != end(draft.items);) {
@@ -5028,6 +5029,8 @@ void ApiWrap::sendMessage(
 	auto action = message.action;
 	action.generateLocal = true;
 	if (!commandOnly) {
+		const auto ephemeral = TGHub::Ghost::EphemeralSend( // TGHub.
+			_session->ephemeralMessages().wouldSend(message));
 		sendAction(action);
 	}
 	const auto clearCloudDraft = action.clearDraft && !commandOnly;

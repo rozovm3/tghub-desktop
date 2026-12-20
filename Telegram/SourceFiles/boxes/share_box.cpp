@@ -67,6 +67,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
+#include "tghub/tghub_ghost.h"
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
@@ -2117,6 +2118,7 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 		} else if (!checkPaid()) {
 			return;
 		}
+		TGHub::Ghost::ApplyToShare(result, items, options); // TGHub.
 
 		using Flag = MTPmessages_ForwardMessages::Flag;
 		const auto commonSendFlags = Flag(0)
