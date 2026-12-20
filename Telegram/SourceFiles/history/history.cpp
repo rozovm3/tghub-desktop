@@ -75,6 +75,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_shared_media.h"
 #include "support/support_helper.h"
 #include "tghub/tghub_hide_read.h"
+#include "tghub/tghub_message_history.h"
 #include "tgw/tgw_storage.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
@@ -2371,7 +2372,16 @@ MsgId History::outboxReadTillId() const {
 }
 
 HistoryItem *History::lastAvailableMessage() const {
-	return isEmpty() ? nullptr : blocks.back()->messages.back()->data().get();
+	for (auto i = blocks.size(); i != 0;) {
+		const auto &messages = blocks[--i]->messages;
+		for (auto j = messages.size(); j != 0;) {
+			const auto item = messages[--j]->data();
+			if (!TGHub::MessageHistory::IsCopy(item)) {
+				return item;
+			}
+		}
+	}
+	return nullptr;
 }
 
 int History::unreadCount() const {
@@ -4297,7 +4307,8 @@ void History::insertMessageToBlocks(not_null<HistoryItem*> item) {
 				++itemIndex;
 				addNewInTheMiddle(item, blockIndex, itemIndex);
 				const auto lastDate = chatListTimeId();
-				if (!lastDate || itemDate >= lastDate) {
+				if (!TGHub::MessageHistory::IsCopy(item)
+					&& (!lastDate || itemDate >= lastDate)) {
 					setLastMessage(item);
 					owner().notifyHistoryChangeDelayed(this);
 				}
@@ -4312,6 +4323,7 @@ void History::insertMessageToBlocks(not_null<HistoryItem*> item) {
 }
 
 void History::checkLocalMessages() {
+	TGHub::MessageHistory::Restore(this);
 	if (isEmpty() && (!loadedAtTop() || !loadedAtBottom())) {
 		return;
 	}
@@ -4508,6 +4520,7 @@ void History::clear(ClearType type, bool markEmpty) {
 	if (type == ClearType::Unload) {
 		_loadedAtTop = _loadedAtBottom = markEmpty;
 	} else {
+		TGHub::MessageHistory::Cleared(this);
 		// Leave the 'sending' messages in local messages.
 		auto local = std::vector<not_null<HistoryItem*>>();
 		local.reserve(_clientSideMessages.size());
@@ -4586,6 +4599,7 @@ void History::clearUpTill(MsgId availableMinId) {
 		}
 	}
 	if (!remove.empty()) {
+		TGHub::MessageHistory::Deleted(remove);
 		owner().notifyItemsAboutToBeDestroyed(remove);
 	}
 	for (const auto &item : remove) {

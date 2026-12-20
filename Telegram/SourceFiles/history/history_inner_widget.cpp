@@ -106,6 +106,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_timecode_action.h"
 #include "payments/payments_reaction_process.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_message_history.h"
 #include "tgw/tgw_log_box.h"
 #include "tgw/tgw_scroll.h"
 #include "tgw/tgw_selection.h"
@@ -3059,7 +3060,13 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 	const auto addItemActions = [&](
 			HistoryItem *item,
 			HistoryItem *albumPartItem) {
-		if (!item
+		if (item && TGHub::MessageHistory::IsCopy(item)) {
+			TGHub::MessageHistory::AddMessageActions(
+				_menu.get(),
+				item,
+				controller->uiShow());
+			return;
+		} else if (!item
 			|| !item->isRegular()
 			|| IsAnchoredEphemeral(item)
 			|| isUponSelected == 2
@@ -3158,6 +3165,10 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			[](not_null<HistoryItem*> item) {
 				item->history()->owner().histories().readInboxTill(item);
 			});
+		TGHub::MessageHistory::AddMessageActions(
+			_menu.get(),
+			item,
+			controller->uiShow());
 	};
 	const auto addPhotoActions = [&](not_null<PhotoData*> photo, HistoryItem *item) {
 		const auto media = photo->activeMediaView();

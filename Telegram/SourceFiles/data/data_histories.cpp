@@ -36,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "tghub/tghub_ghost.h"
 #include "tghub/tghub_hide_read.h"
+#include "tghub/tghub_message_history.h"
 #include "window/notifications_manager.h"
 
 namespace Data {
@@ -1066,6 +1067,7 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 	}
 
 	if (!remove.empty()) {
+		TGHub::MessageHistory::DeletedByMe(remove);
 		_owner->notifyItemsAboutToBeDestroyed(remove);
 	}
 	for (const auto &item : remove) {

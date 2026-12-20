@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/serialize_peer.h"
 #include "storage/storage_account.h"
 #include "storage/storage_domain.h" // Storage::StartResult.
+#include "tghub/tghub_message_history.h"
 #include "tgw/tgw_storage.h"
 #include "ui/ui_utility.h"
 #include "window/window_controller.h"
@@ -556,6 +557,7 @@ void Account::loggedOut() {
 	Media::Player::mixer()->stopAndClear();
 	destroySession(DestroyReason::LoggedOut);
 	Tgw::EraseStorage(this);
+	TGHub::MessageHistory::EraseStorage(this);
 	local().reset();
 	cSetOtherOnline(0);
 }

@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/markdown/iv_markdown_prepare_links.h"
 #include "iv/iv_instance.h"
 #include "iv/iv_rich_page.h"
+#include "tghub/tghub_message_history.h"
 #include "ui/chat/torn_edge.h"
 #include "ui/effects/reaction_fly_animation.h"
 #include "ui/effects/ripple_animation.h"
@@ -1828,6 +1829,7 @@ void Message::draw(QPainter &p, PaintContext context) const {
 
 	const auto item = data();
 	const auto media = this->media();
+	const auto translucent = TGHub::MessageHistory::TranslucentScope(p, item);
 
 	const auto gestureShift = context.gestureHorizontal.visualTranslationFor(
 		item->id.bare);

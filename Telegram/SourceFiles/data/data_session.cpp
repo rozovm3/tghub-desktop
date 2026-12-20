@@ -89,6 +89,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "spellcheck/spellcheck_highlight_syntax.h"
 #include "storage/storage_account.h"
 #include "storage/storage_encrypted_file.h"
+#include "tghub/tghub_message_history.h"
 #include "tgw/tgw_storage.h"
 #include "ui/image/image_location_factory.h" // Images::FromPhotoSize
 #include "ui/text/format_values.h" // Ui::FormatPhone
@@ -3178,7 +3179,9 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 	}, [&](const MTPDmessageService &data) {
 		existing->applyEdition(data);
 	}, [&](const auto &data) {
-		existing->applyEdition(HistoryMessageEdition(_session, data));
+		auto edition = HistoryMessageEdition(_session, data);
+		TGHub::MessageHistory::Edited(existing, edition);
+		existing->applyEdition(std::move(edition));
 	});
 }
 
@@ -3322,6 +3325,7 @@ void Session::checkTTLs() {
 		expired.insert(expired.end(), items.begin(), items.end());
 	}
 	if (!expired.empty()) {
+		TGHub::MessageHistory::Deleted(expired);
 		notifyItemsAboutToBeDestroyed(expired);
 		for (const auto &item : expired) {
 			item->destroy();
@@ -3465,6 +3469,7 @@ void Session::processMessagesDeleted(
 		}
 	}
 	if (!toDestroy.empty()) {
+		TGHub::MessageHistory::Deleted(toDestroy);
 		notifyItemsAboutToBeDestroyed(toDestroy);
 		for (const auto &item : toDestroy) {
 			item->destroy();
@@ -3489,6 +3494,7 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 		}
 	}
 	if (!toDestroy.empty()) {
+		TGHub::MessageHistory::Deleted(toDestroy);
 		notifyItemsAboutToBeDestroyed(toDestroy);
 		for (const auto &item : toDestroy) {
 			item->destroy();

@@ -27,6 +27,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/labels.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/rect.h"
+#include "tghub/tghub_lang.h"
+#include "tghub/tghub_message_history.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_layers.h"
@@ -239,6 +241,14 @@ void DeleteMessagesBox::prepare() {
 	}
 	_text.create(this, rpl::single(std::move(details)), st::boxLabel);
 	_text->resizeToWidth(st::boxWidth - rect::m::sum::h(st::boxPadding));
+	if (!_wipeHistoryPeer
+		&& TGHub::MessageHistory::CanKeepForMe(_session, _ids)) {
+		_tghubKeepForMe.create(
+			this,
+			TGHub::Text(TGHub::Phrase::KeepForMe),
+			false,
+			st::defaultBoxCheckbox);
+	}
 
 	if (_wipeHistoryJustClear && _wipeHistoryPeer) {
 		const auto validator = TTLMenu::TTLValidator(
@@ -280,6 +290,10 @@ void DeleteMessagesBox::prepare() {
 			+ st::boxPadding.bottom();
 		if (_revoke) {
 			fullHeight += st::boxMediumSkip + _revoke->heightNoMargins();
+		}
+		if (_tghubKeepForMe) {
+			fullHeight += st::boxMediumSkip
+				+ _tghubKeepForMe->heightNoMargins();
 		}
 		if (_autoDeleteSettings) {
 			fullHeight += st::boxMediumSkip
@@ -447,6 +461,14 @@ void DeleteMessagesBox::resizeEvent(QResizeEvent *e) {
 			top += _revokeRemember->heightNoMargins();
 		}
 	}
+	if (_tghubKeepForMe) {
+		if (_revoke) {
+			top += st::boxMediumSkip - st::boxLittleSkip;
+		}
+		_tghubKeepForMe->resizeToNaturalWidth(width() - 2 * padding.left());
+		_tghubKeepForMe->moveToLeft(padding.left(), top);
+		top += _tghubKeepForMe->heightNoMargins() + st::boxLittleSkip;
+	}
 	if (_autoDeleteSettings) {
 		top += st::boxMediumSkip - st::boxLittleSkip;
 		_autoDeleteSettings->moveToLeft(padding.left(), top);
@@ -578,7 +600,9 @@ void DeleteMessagesBox::deleteAndClear() {
 		return;
 	}
 	const auto ids = _ids;
+	const auto keepForMe = _tghubKeepForMe && _tghubKeepForMe->checked();
 	invokeCallbackAndClose();
+	const auto keep = TGHub::MessageHistory::KeepForMe(keepForMe);
 	session->data().histories().deleteMessages(ids, revoke);
 	session->data().sendHistoryChangeNotifications();
 }

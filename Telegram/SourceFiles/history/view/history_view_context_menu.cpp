@@ -85,6 +85,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_timecode_action.h"
 #include "settings/sections/settings_premium.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_message_history.h"
 #include "tgw/tgw_log_box.h"
 #include "tgw/tgw_selection.h"
 #include "ui/boxes/confirm_box.h"
@@ -1398,6 +1399,10 @@ void AddTopMessageActions(
 		crl::guard(list, [=](not_null<HistoryItem*> item) {
 			list->delegate()->listMarkReadTill(item);
 		}));
+	TGHub::MessageHistory::AddMessageActions(
+		menu,
+		request.item,
+		list->controller()->uiShow());
 }
 
 void AddMessageActions(
