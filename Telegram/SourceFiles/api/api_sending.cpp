@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwidget.h"
 #include "storage/file_upload.h"
 #include "storage/localimageloader.h"
+#include "tghub/tghub_ghost.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/text/text_entity.h" // TextWithEntities.
 #include "ui/item_text_options.h" // Ui::ItemTextOptions.
@@ -213,7 +214,13 @@ void SendExistingMedia(
 
 	message.action.clearDraft = false;
 	message.action.generateLocal = true;
-	api->sendAction(message.action);
+	{
+		const auto ephemeral = TGHub::Ghost::EphemeralSend( // TGHub.
+			TGHub::Ghost::EphemeralMedia(
+				message.action,
+				message.textWithTags.text));
+		api->sendAction(message.action);
+	}
 
 	const auto newId = FullMsgId(
 		peer->id,
@@ -1373,7 +1380,13 @@ void SendConfirmedFile(
 			history->peer->starsPerMessageChecked(),
 			file->to.options.starsApproved));
 	session->uploader().upload(local.newId, file);
-	session->api().sendAction(local.action);
+	{
+		const auto ephemeral = TGHub::Ghost::EphemeralSend( // TGHub.
+			!file->album.lock() && TGHub::Ghost::EphemeralMedia(
+				local.action,
+				file->caption.text));
+		session->api().sendAction(local.action);
+	}
 	AddConfirmedLocalPlaceholder(local);
 
 	if (local.itemToEdit) {

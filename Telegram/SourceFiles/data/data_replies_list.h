@@ -49,6 +49,14 @@ public:
 	[[nodiscard]] int displayedUnreadCount() const;
 	// TGHub Ghost Mode v1.1: what reading till tillId would leave unread.
 	[[nodiscard]] std::optional<int> tghubStillUnread(MsgId tillId) const;
+	// TGHub Ghost Mode: "Read on interaction" in comments reads the thread.
+	[[nodiscard]] not_null<History*> tghubHistory() const {
+		return _history;
+	}
+	[[nodiscard]] MsgId tghubRootId() const {
+		return _rootId;
+	}
+	void tghubReadTillEnd();
 	[[nodiscard]] rpl::producer<std::optional<int>> unreadCountValue() const;
 
 	void setInboxReadTill(MsgId readTillId, std::optional<int> unreadCount);

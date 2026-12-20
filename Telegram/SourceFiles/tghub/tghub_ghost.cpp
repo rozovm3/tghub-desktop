@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_histories.h"
 #include "data/data_media_types.h"
 #include "data/data_peer.h"
+#include "data/data_replies_list.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "history/history.h"
@@ -65,6 +66,9 @@ constexpr auto kOfflineAfterReaction = crl::time(2000);
 
 int ManualReadDepth = 0;
 int EphemeralSendDepth = 0;
+
+// Comment threads open in some window: "Read on interaction" reads them.
+std::vector<base::weak_ptr<Data::RepliesList>> OpenComments;
 
 [[nodiscard]] rpl::event_stream<not_null<Main::Session*>> &Changes() {
 	static auto result = rpl::event_stream<not_null<Main::Session*>>();
@@ -341,6 +345,64 @@ bool HoldsReadOnSend(not_null<History*> history) {
 		&& (!ReadsAfterAction(settings) || EphemeralSend::Active());
 }
 
+// "Read on interaction" is what reads the chat on an action now.
+[[nodiscard]] bool ReadsOnActionOnly(not_null<History*> history) {
+	if (ManualRead::Active()
+		|| (ReadingException(history) != Exceptions::Choice::Default)) {
+		return false;
+	}
+	const auto settings = Get(&history->session());
+	return (settings.options & Option::DontReadMessages)
+		&& ReadsAfterAction(settings);
+}
+
+void CommentsOpened(not_null<Data::RepliesList*> list) {
+	OpenComments.erase(
+		ranges::remove_if(OpenComments, [](const auto &weak) {
+			return !weak.get();
+		}),
+		end(OpenComments));
+	OpenComments.push_back(base::make_weak(list.get()));
+}
+
+bool ReadsCommentsOnly(not_null<History*> history, MsgId rootId) {
+	if (!rootId || history->isForum() || !ReadsOnActionOnly(history)) {
+		return false;
+	}
+	auto lists = std::vector<not_null<Data::RepliesList*>>();
+	for (const auto &weak : OpenComments) {
+		if (const auto list = weak.get()) {
+			if (list->tghubHistory() == history
+				&& list->tghubRootId() == rootId) {
+				lists.push_back(list);
+			}
+		}
+	}
+	for (const auto list : lists) {
+		list->tghubReadTillEnd();
+	}
+	return !lists.empty();
+}
+
+bool HoldsReadOnSend(const Api::SendAction &action) {
+	const auto history = action.history;
+	return HoldsReadOnSend(history)
+		|| (ReadsOnActionOnly(history)
+			&& !action.options.scheduled
+			&& history->session().ephemeralMessages().isEphemeralBotReply(
+				action.replyTo.messageId));
+}
+
+bool EphemeralMedia(const Api::SendAction &action, const QString &caption) {
+	return !action.options.scheduled
+		&& !action.options.shortcutId
+		&& !action.options.welcomeTemplate
+		&& action.history->session().ephemeralMessages().wouldSendMedia(
+			action.history->peer,
+			action.replyTo,
+			caption);
+}
+
 void AfterSent(not_null<Main::Session*> session) {
 	SendOfflineAfter(session, kOfflineAfterSent);
 }
@@ -357,7 +419,7 @@ void AfterReaction(not_null<HistoryItem*> item) {
 			topic->readTillEnd();
 		} else if (sublist && sublist->parentChat()) {
 			sublist->readTillEnd();
-		} else {
+		} else if (!ReadsCommentsOnly(history, item->replyToTop())) {
 			history->owner().histories().readInbox(history);
 		}
 	}

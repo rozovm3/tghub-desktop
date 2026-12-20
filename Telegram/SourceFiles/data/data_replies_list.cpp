@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_unread_value.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "history/history_item_components.h"
 #include "history/history_item_helpers.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
@@ -72,6 +73,9 @@ RepliesList::RepliesList(
 , _rootId(rootId)
 , _creating(IsCreating(history, rootId))
 , _readRequestTimer([=] { sendReadTillRequest(); }) {
+	if (!_owningTopic) {
+		TGHub::Ghost::CommentsOpened(this); // TGHub Ghost Mode.
+	}
 	if (_owningTopic) {
 		_owningTopic->destroyed(
 		) | rpl::on_next([=] {
@@ -941,6 +945,20 @@ void RepliesList::readTill(not_null<HistoryItem*> item) {
 		return;
 	}
 	readTill(item->id, item);
+}
+
+void RepliesList::tghubReadTillEnd() {
+	auto till = (_skippedAfter == 0 && !_list.empty())
+		? _list.front()
+		: MsgId();
+	const auto root = _history->owner().message(_history->peer->id, _rootId);
+	const auto post = root ? root->lookupDiscussionPostOriginal() : nullptr;
+	if (const auto views = post ? post->Get<HistoryMessageViews>() : nullptr) {
+		till = std::max(till, views->commentsMaxId);
+	}
+	if (till) {
+		readTill(till);
+	}
 }
 
 void RepliesList::readTill(MsgId tillId) {

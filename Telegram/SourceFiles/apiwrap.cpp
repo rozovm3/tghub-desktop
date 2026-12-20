@@ -4065,12 +4065,15 @@ void ApiWrap::sendAction(const SendAction &action) {
 		const auto sublist = monoforumPeerId
 			? action.history->peer->monoforumSublistFor(monoforumPeerId)
 			: nullptr;
-		if (TGHub::Ghost::HoldsReadOnSend(action.history)) {
+		if (TGHub::Ghost::HoldsReadOnSend(action)) {
 			// TGHub Ghost Mode: sending doesn't read the chat.
 		} else if (topic) {
 			topic->readTillEnd();
 		} else if (sublist && sublist->parentChat()) {
 			sublist->readTillEnd();
+		} else if (TGHub::Ghost::ReadsCommentsOnly( // TGHub Ghost Mode.
+				action.history,
+				topicRootId)) {
 		} else {
 			_session->data().histories().readInbox(action.history);
 		}
@@ -4823,7 +4826,11 @@ void ApiWrap::sendRichMessage(
 	Expects(item->history() == action.history);
 
 	action.generateLocal = true;
-	sendAction(action);
+	{
+		const auto ephemeral = TGHub::Ghost::EphemeralSend( // TGHub.
+			item->isEphemeral());
+		sendAction(action);
+	}
 
 	if (_session->ephemeralMessages().sendRich(item, richMessage, action)) {
 		if (action.clearDraft) {

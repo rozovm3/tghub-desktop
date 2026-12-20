@@ -19,6 +19,7 @@ struct SendOptions;
 } // namespace Api
 
 namespace Data {
+class RepliesList;
 class Thread;
 } // namespace Data
 
@@ -150,6 +151,13 @@ void Toggle(not_null<Main::Session*> session);
 // Sending or forwarding into a chat reads it in upstream: in ghost only
 // with "Read on interaction" (on by default), never with "never read".
 [[nodiscard]] bool HoldsReadOnSend(not_null<History*> history);
+// The same for a message being sent, which may be a reply to an ephemeral
+// message of a bot: that is ephemeral too and doesn't read the chat.
+[[nodiscard]] bool HoldsReadOnSend(const Api::SendAction &action);
+// Would the media with this caption go as an ephemeral message to a bot.
+[[nodiscard]] bool EphemeralMedia(
+	const Api::SendAction &action,
+	const QString &caption);
 
 // "Go offline automatically": a sent message or reaction shows the account
 // online, so one account.updateStatus(offline: true) follows it, once per
@@ -216,6 +224,15 @@ public:
 // comments, a channel's direct messages. Not pinned messages, polls,
 // previews, scheduled messages and the like, where "Read" would do nothing.
 [[nodiscard]] bool ReadsInList(HistoryView::Context context);
+
+// "Read on interaction" in the comments of a channel post reads only that
+// thread, not the whole discussion group. Lists of comments open in some
+// window register here; ReadsCommentsOnly reads those of the thread and
+// says whether it did.
+void CommentsOpened(not_null<Data::RepliesList*> list);
+[[nodiscard]] bool ReadsCommentsOnly(
+	not_null<History*> history,
+	MsgId rootId);
 
 // While alive and made with true, the message being sent is an ephemeral
 // one to a bot: "Read on interaction" doesn't read the chat for it.
