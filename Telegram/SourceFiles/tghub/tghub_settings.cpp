@@ -8,6 +8,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tghub/tghub_settings.h"
 
 #include "base/event_filter.h"
+#include "data/data_peer.h"
+#include "data/data_session.h"
 #include "main/main_session.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common.h"
@@ -16,10 +18,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tghub/tghub_app_icon.h"
 #include "tghub/tghub_ghost.h"
 #include "tghub/tghub_lang.h"
+#include "tghub/tghub_message_history.h"
 #include "tghub/tghub_saving.h"
+#include "ui/boxes/confirm_box.h"
 #include "ui/boxes/single_choice_box.h"
 #include "ui/layers/generic_box.h"
 #include "ui/painter.h"
+#include "ui/text/format_values.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/input_field.h"
@@ -31,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_premium.h"
 #include "styles/style_settings.h"
 #include "styles/style_widgets.h"
 
@@ -627,7 +633,8 @@ void EditedLabelBox(
 
 void SetupMessageSaving(
 		not_null<Ui::VerticalLayout*> container,
-		not_null<Window::SessionController*> controller) {
+		not_null<Window::SessionController*> controller,
+		Fn<void()> showUsage) {
 	using Flag = Saving::Flag;
 	const auto session = &controller->session();
 	const auto settings = container->lifetime().make_state<
@@ -767,6 +774,269 @@ void SetupMessageSaving(
 	}
 	Ui::AddSkip(container);
 	Ui::AddDividerText(container, Value(Phrase::KeepAbout));
+
+	Ui::AddSkip(container);
+	Settings::AddButtonWithIcon(
+		container,
+		Value(Phrase::StorageUsage),
+		st::settingsButton,
+		{ &st::menuIconStorage }
+	)->setClickedCallback(showUsage);
+	Ui::AddSkip(container);
+}
+
+using MessageHistory::ChatUsage;
+using MessageHistory::UsageKind;
+using MessageHistory::kUsageKindCount;
+
+using UsageSizes = std::array<int64, kUsageKindCount>;
+
+[[nodiscard]] Phrase UsagePhrase(UsageKind kind) {
+	switch (kind) {
+	case UsageKind::Photo: return Phrase::UsagePhotos;
+	case UsageKind::Video: return Phrase::UsageVideos;
+	case UsageKind::File: return Phrase::UsageFiles;
+	case UsageKind::Voice: return Phrase::UsageVoice;
+	case UsageKind::Music: return Phrase::UsageMusic;
+	case UsageKind::Gif: return Phrase::UsageGifs;
+	case UsageKind::Text: return Phrase::UsageText;
+	}
+	Unexpected("Kind in UsagePhrase.");
+}
+
+[[nodiscard]] const style::color &UsageColor(UsageKind kind) {
+	switch (kind) {
+	case UsageKind::Photo: return st::historyPeer1NameFg;
+	case UsageKind::Video: return st::historyPeer2NameFg;
+	case UsageKind::File: return st::historyPeer3NameFg;
+	case UsageKind::Voice: return st::historyPeer4NameFg;
+	case UsageKind::Music: return st::historyPeer5NameFg;
+	case UsageKind::Gif: return st::historyPeer6NameFg;
+	case UsageKind::Text: return st::historyPeer7NameFg;
+	}
+	Unexpected("Kind in UsageColor.");
+}
+
+[[nodiscard]] int64 UsageTotal(const UsageSizes &sizes) {
+	auto result = int64();
+	for (const auto size : sizes) {
+		result += size;
+	}
+	return result;
+}
+
+void AddUsageBar(
+		not_null<Ui::VerticalLayout*> container,
+		const UsageSizes &sizes) {
+	const auto radius = st::premiumLineRadius;
+	const auto bar = container->add(
+		object_ptr<Ui::FixedHeightWidget>(container, radius * 2),
+		st::boxRowPadding);
+	bar->paintRequest() | rpl::on_next([=] {
+		auto p = QPainter(bar);
+		auto hq = PainterHighQualityEnabler(p);
+		const auto total = UsageTotal(sizes);
+		const auto width = bar->width();
+		auto path = QPainterPath();
+		path.addRoundedRect(bar->rect(), radius, radius);
+		p.setClipPath(path);
+		auto left = 0.;
+		for (auto i = 0; i != kUsageKindCount; ++i) {
+			if (!sizes[i] || !total) {
+				continue;
+			}
+			const auto part = width * double(sizes[i]) / total;
+			p.fillRect(
+				QRectF(left, 0, part, bar->height()),
+				UsageColor(UsageKind(i)));
+			left += part;
+		}
+	}, bar->lifetime());
+}
+
+// The kinds with their sizes as checkboxes, each with its color.
+[[nodiscard]] Fn<std::vector<UsageKind>()> AddUsageKinds(
+		not_null<Ui::VerticalLayout*> container,
+		const UsageSizes &sizes) {
+	auto checks = std::vector<std::pair<UsageKind, Ui::Checkbox*>>();
+	const auto diameter = st::premiumLineRadius * 2;
+	for (auto i = 0; i != kUsageKindCount; ++i) {
+		if (!sizes[i]) {
+			continue;
+		}
+		const auto kind = UsageKind(i);
+		const auto checkbox = container->add(
+			object_ptr<Ui::Checkbox>(
+				container,
+				Text(UsagePhrase(kind))
+					+ QString::fromUtf8(" \xE2\x80\x94 ")
+					+ Ui::FormatSizeText(sizes[i]),
+				true,
+				st::settingsCheckbox),
+			st::settingsCheckboxPadding);
+		const auto dot = Ui::CreateChild<Ui::RpWidget>(checkbox);
+		dot->setAttribute(Qt::WA_TransparentForMouseEvents);
+		dot->resize(diameter, diameter);
+		checkbox->sizeValue() | rpl::on_next([=](QSize size) {
+			dot->moveToRight(0, (size.height() - diameter) / 2, size.width());
+		}, dot->lifetime());
+		dot->paintRequest() | rpl::on_next([=] {
+			auto p = QPainter(dot);
+			auto hq = PainterHighQualityEnabler(p);
+			p.setPen(Qt::NoPen);
+			p.setBrush(UsageColor(kind));
+			p.drawEllipse(dot->rect());
+		}, dot->lifetime());
+		checks.emplace_back(kind, checkbox);
+	}
+	return [=] {
+		auto result = std::vector<UsageKind>();
+		for (const auto &[kind, checkbox] : checks) {
+			if (checkbox->checked()) {
+				result.push_back(kind);
+			}
+		}
+		return result;
+	};
+}
+
+void ConfirmClearUsage(
+		not_null<Window::SessionController*> controller,
+		PeerId peer,
+		std::vector<UsageKind> kinds,
+		Fn<void()> done) {
+	if (kinds.empty()) {
+		return;
+	}
+	const auto session = &controller->session();
+	controller->show(Ui::MakeConfirmBox({
+		.text = Value(Phrase::ClearSelectedSure),
+		.confirmed = [=](Fn<void()> close) {
+			MessageHistory::ClearUsage(session, peer, kinds);
+			close();
+			done();
+		},
+		.confirmText = Value(Phrase::ClearSelected),
+		.confirmStyle = &st::attentionBoxButton,
+	}));
+}
+
+void ChatUsageBox(
+		not_null<Ui::GenericBox*> box,
+		not_null<Window::SessionController*> controller,
+		const ChatUsage &usage,
+		Fn<void()> refresh) {
+	const auto peer = controller->session().data().peer(usage.peer);
+	box->setTitle(rpl::single(peer->name()));
+	const auto content = box->verticalLayout();
+	Ui::AddSkip(content);
+	AddUsageBar(content, usage.sizes);
+	Ui::AddSkip(content);
+	const auto selected = AddUsageKinds(content, usage.sizes);
+	const auto weak = QPointer<Ui::GenericBox>(box.get());
+	box->addButton(Value(Phrase::ClearSelected), [=] {
+		ConfirmClearUsage(controller, usage.peer, selected(), [=] {
+			if (weak) {
+				weak->closeBox();
+			}
+			refresh();
+		});
+	}, st::attentionBoxButton);
+	box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+}
+
+void SetupStorageUsage(
+		not_null<Ui::VerticalLayout*> container,
+		not_null<Window::SessionController*> controller) {
+	const auto session = &controller->session();
+	const auto inner = container->add(
+		object_ptr<Ui::VerticalLayout>(container));
+	const auto refill = std::make_shared<Fn<void()>>();
+	const auto refresh = [=] {
+		crl::on_main(inner, [=] { (*refill)(); });
+	};
+	*refill = [=] {
+		inner->clear();
+		const auto usage = MessageHistory::CollectUsage(session);
+		auto sizes = UsageSizes();
+		for (const auto &chat : usage) {
+			for (auto i = 0; i != kUsageKindCount; ++i) {
+				sizes[i] += chat.sizes[i];
+			}
+		}
+		const auto total = UsageTotal(sizes);
+
+		Ui::AddSkip(inner);
+		Ui::AddSubsectionTitle(
+			inner,
+			rpl::single(Text(Phrase::UsageTotal)
+				+ u": "_q
+				+ Ui::FormatSizeText(total)));
+		if (!total) {
+			Ui::AddDividerText(inner, Value(Phrase::UsageEmpty));
+			return;
+		}
+		AddUsageBar(inner, sizes);
+		Ui::AddSkip(inner);
+		const auto selected = AddUsageKinds(inner, sizes);
+		Settings::AddButtonWithIcon(
+			inner,
+			Value(Phrase::ClearSelected),
+			st::settingsAttentionButton
+		)->setClickedCallback([=] {
+			ConfirmClearUsage(controller, PeerId(), selected(), refresh);
+		});
+		Ui::AddSkip(inner);
+		Ui::AddDividerText(inner, Value(Phrase::UsageAbout));
+
+		for (const auto kind : Saving::kKinds) {
+			auto first = true;
+			for (const auto &chat : usage) {
+				const auto peer = session->data().peer(chat.peer);
+				if (Saving::KindOf(peer) != kind) {
+					continue;
+				} else if (base::take(first)) {
+					Ui::AddSkip(inner);
+					Ui::AddSubsectionTitle(inner, Value(KindPhrase(kind)));
+				}
+				Settings::AddButtonWithLabel(
+					inner,
+					rpl::single(peer->name()),
+					rpl::single(Ui::FormatSizeText(chat.total())),
+					st::settingsButtonNoIcon
+				)->setClickedCallback([=] {
+					controller->show(Box(ChatUsageBox, controller, chat, refresh));
+				});
+			}
+		}
+		Ui::AddSkip(inner);
+	};
+	(*refill)();
+}
+
+// Settings > TGHub > Message saving > Storage usage.
+class StorageUsageSection final
+	: public Settings::Section<StorageUsageSection> {
+public:
+	StorageUsageSection(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller);
+
+	[[nodiscard]] rpl::producer<QString> title() override;
+
+};
+
+StorageUsageSection::StorageUsageSection(
+	QWidget *parent,
+	not_null<Window::SessionController*> controller)
+: Settings::Section<StorageUsageSection>(parent, controller) {
+	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
+	SetupStorageUsage(content, controller);
+	Ui::ResizeFitChild(this, content);
+}
+
+rpl::producer<QString> StorageUsageSection::title() {
+	return Value(Phrase::StorageUsage);
 }
 
 // Settings > TGHub > Message saving.
@@ -786,7 +1056,9 @@ MessageSavingSection::MessageSavingSection(
 	not_null<Window::SessionController*> controller)
 : Settings::Section<MessageSavingSection>(parent, controller) {
 	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
-	SetupMessageSaving(content, controller);
+	SetupMessageSaving(content, controller, [=] {
+		showOther(StorageUsageSection::Id());
+	});
 	Ui::ResizeFitChild(this, content);
 }
 
