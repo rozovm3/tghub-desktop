@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "history/history_item_components.h"
 #include "history/view/history_view_element.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
@@ -365,7 +366,10 @@ void CommentsOpened(not_null<Data::RepliesList*> list) {
 	OpenComments.push_back(base::make_weak(list.get()));
 }
 
-bool ReadsCommentsOnly(not_null<History*> history, MsgId rootId) {
+bool ReadsCommentsOnly(
+		not_null<History*> history,
+		MsgId rootId,
+		bool inThread) {
 	if (!rootId || history->isForum() || !ReadsOnActionOnly(history)) {
 		return false;
 	}
@@ -381,7 +385,29 @@ bool ReadsCommentsOnly(not_null<History*> history, MsgId rootId) {
 	for (const auto list : lists) {
 		list->tghubReadTillEnd();
 	}
-	return !lists.empty();
+	if (!lists.empty()) {
+		return true;
+	} else if (!inThread) {
+		return false;
+	}
+	// A reply in the group itself has General for its root: only the
+	// comments of a known channel post are a thread here.
+	const auto root = history->owner().message(history->peer->id, rootId);
+	const auto post = root ? root->lookupDiscussionPostOriginal() : nullptr;
+	if (!post) {
+		return false;
+	}
+	// What RepliesList::sendReadTillRequest sends, for this thread only.
+	const auto views = post->Get<HistoryMessageViews>();
+	if (const auto till = views ? views->commentsMaxId : MsgId()) {
+		history->session().api().request(MTPmessages_ReadDiscussion(
+			history->peer->input(),
+			MTP_int(rootId.bare),
+			MTP_int(till.bare)
+		)).send();
+		post->setCommentsInboxReadTill(till);
+	}
+	return true;
 }
 
 bool HoldsReadOnSend(const Api::SendAction &action) {

@@ -228,11 +228,14 @@ public:
 // "Read on interaction" in the comments of a channel post reads only that
 // thread, not the whole discussion group. Lists of comments open in some
 // window register here; ReadsCommentsOnly reads those of the thread and
-// says whether it did.
+// says whether it did. With inThread (the action was in that thread) it
+// never leaves the group to be read whole: without an open list it reads
+// the thread up to its last known comment, or nothing.
 void CommentsOpened(not_null<Data::RepliesList*> list);
 [[nodiscard]] bool ReadsCommentsOnly(
 	not_null<History*> history,
-	MsgId rootId);
+	MsgId rootId,
+	bool inThread = false);
 
 // While alive and made with true, the message being sent is an ephemeral
 // one to a bot: "Read on interaction" doesn't read the chat for it.

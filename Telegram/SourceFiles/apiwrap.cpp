@@ -4073,7 +4073,8 @@ void ApiWrap::sendAction(const SendAction &action) {
 			sublist->readTillEnd();
 		} else if (TGHub::Ghost::ReadsCommentsOnly( // TGHub Ghost Mode.
 				action.history,
-				topicRootId)) {
+				topicRootId,
+				true)) {
 		} else {
 			_session->data().histories().readInbox(action.history);
 		}
