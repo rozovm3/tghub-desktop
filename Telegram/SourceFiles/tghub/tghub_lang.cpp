@@ -355,6 +355,14 @@ QString Text(Phrase phrase) {
 		return pick(
 			"Удалить выбранное из сохранённого? Это нельзя отменить.",
 			"Remove the selected from saved? This cannot be undone.");
+	case Phrase::SelfDestructPhotoHint:
+		return pick(
+			"TGHub сохранил это фото: оно не исчезнет, смотрите и сохраняйте его когда угодно.",
+			"TGHub kept this photo: it won't disappear, view and save it any time.");
+	case Phrase::SelfDestructVideoHint:
+		return pick(
+			"TGHub сохранил это видео: оно не исчезнет, смотрите и сохраняйте его когда угодно.",
+			"TGHub kept this video: it won't disappear, view and save it any time.");
 	case Phrase::UsageEmpty:
 		return pick(
 			"Пока ничего не сохранено.",

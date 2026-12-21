@@ -85,6 +85,8 @@ enum class Phrase {
 	CurrentVersion,
 	MarkViewed,
 	MediaRemoved,
+	SelfDestructPhotoHint,
+	SelfDestructVideoHint,
 	Search,
 	StorageUsage,
 	UsageTotal,

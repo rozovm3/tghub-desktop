@@ -90,6 +90,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/controls/swipe_handler.h"
 #include "ui/controls/swipe_handler_data.h"
 #include "ui/controls/ttl_media.h"
+#include "tghub/tghub_message_history.h"
 #include "ui/gl/gl_window.h"
 #include "ui/layers/layer_manager.h"
 #include "ui/platform/ui_platform_utility.h"
@@ -1349,7 +1350,9 @@ void OverlayWidget::refreshTtlBadge(TimeId destroyAt) {
 	if (singleView) {
 		_ttlBadge = Ui::MakeTtlOnceBadge(_body);
 		const auto isVideo = (media->document() != nullptr);
-		auto text = _message->out()
+		auto text = TGHub::MessageHistory::HoldsSelfDestruct(_message)
+			? TGHub::MessageHistory::SelfDestructHint(isVideo) // TGHub.
+			: _message->out()
 			? (isVideo
 				? tr::lng_ttl_video_tooltip_out
 				: tr::lng_ttl_photo_tooltip_out)(
@@ -1863,7 +1866,10 @@ void OverlayWidget::updateControls() {
 		return dNow;
 	}();
 	_dateText = d.isValid() ? Ui::FormatDateTime(d) : QString();
-	const auto destroyAt = _message ? _message->mediaDestroyAt() : TimeId();
+	const auto destroyAt = (_message
+		&& !TGHub::MessageHistory::HoldsSelfDestruct(_message)) // TGHub.
+		? _message->mediaDestroyAt()
+		: TimeId();
 	if (destroyAt > 0) {
 		const auto left = std::max(
 			destroyAt - base::unixtime::now(),
@@ -9584,7 +9590,9 @@ void OverlayWidget::updateHeader() {
 	} else {
 		const auto channel = _peer ? _peer->asChannel() : nullptr;
 		const auto media = _message ? _message->media() : nullptr;
-		if (media && media->ttlSeconds()) {
+		if (media
+			&& media->ttlSeconds()
+			&& !TGHub::MessageHistory::HoldsSelfDestruct(_message)) {
 			_headerText = _document
 				? tr::lng_mediaview_disappearing_video(tr::now)
 				: tr::lng_mediaview_disappearing_photo(tr::now);

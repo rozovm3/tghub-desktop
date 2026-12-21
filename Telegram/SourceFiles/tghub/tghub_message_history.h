@@ -16,6 +16,7 @@ class HistoryItem;
 class PeerData;
 class QPainter;
 struct HistoryMessageEdition;
+struct TextWithEntities;
 
 namespace Main {
 class Account;
@@ -143,8 +144,13 @@ private:
 };
 
 // Self-destructing media I received stays: its "viewed" mark doesn't leave
-// this device and it doesn't burn after its timer.
+// this device and it doesn't burn after its timer. It opens in the usual
+// media viewer and can be saved like any media (as AyuGram Desktop), but
+// it is still not forwarded or edited.
 [[nodiscard]] bool HoldsSelfDestruct(not_null<const HistoryItem*> item);
+
+// Instead of the hint that it will disappear, in the media viewer.
+[[nodiscard]] rpl::producer<TextWithEntities> SelfDestructHint(bool video);
 
 // "Edit history", if the message has earlier versions, and "Mark as
 // viewed" for held self-destructing media, in the message context menu.

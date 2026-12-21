@@ -89,6 +89,7 @@ namespace {
 bool MessageForbidsRender(not_null<HistoryItem*> item) {
 	return item->isSponsored()
 		|| item->forbidsSaving()
+		|| (item->media() && item->media()->ttlSeconds()) // TGHub.
 		|| !item->history()->peer->allowsForwarding();
 }
 

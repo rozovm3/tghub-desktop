@@ -2589,6 +2589,12 @@ bool HoldsSelfDestruct(not_null<const HistoryItem*> item) {
 	return state && !(record && record->deleted);
 }
 
+rpl::producer<TextWithEntities> SelfDestructHint(bool video) {
+	return Value(video
+		? Phrase::SelfDestructVideoHint
+		: Phrase::SelfDestructPhotoHint) | rpl::map(tr::rich);
+}
+
 void AddMessageActions(
 		not_null<Ui::PopupMenu*> menu,
 		HistoryItem *item,

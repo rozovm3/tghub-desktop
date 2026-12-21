@@ -3530,7 +3530,8 @@ bool HistoryItem::forbidsSaving() const {
 	if (forbidsForward()) {
 		return true;
 	} else if (_media && _media->ttlSeconds()) {
-		return true;
+		// TGHub: kept self-destructing media can be saved.
+		return !TGHub::MessageHistory::HoldsSelfDestruct(this);
 	} else if (const auto invoice = _media ? _media->invoice() : nullptr) {
 		return HasExtendedMedia(*invoice);
 	}
