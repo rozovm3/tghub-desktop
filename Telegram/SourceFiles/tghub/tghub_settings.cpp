@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/format_values.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
+#include "ui/widgets/discrete_sliders.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/wrap/padding_wrap.h"
 #include "ui/wrap/slide_wrap.h"
@@ -966,6 +967,8 @@ void SetupStorageUsage(
 	const auto refresh = [=] {
 		crl::on_main(inner, [=] { (*refill)(); });
 	};
+	// The tab chosen stays when the screen is filled again.
+	const auto tab = std::make_shared<std::optional<int>>();
 	*refill = [=] {
 		inner->clear();
 		const auto usage = MessageHistory::CollectUsage(session);
@@ -1000,18 +1003,39 @@ void SetupStorageUsage(
 		Ui::AddSkip(inner);
 		Ui::AddDividerText(inner, Value(Phrase::UsageAbout));
 
-		for (const auto kind : Saving::kKinds) {
-			auto first = true;
+		// Tabs "Private chats / Groups / Channels", the chats of the chosen
+		// kind below, by size.
+		const auto kinds = std::vector<Saving::Kind>(
+			std::begin(Saving::kKinds),
+			std::end(Saving::kKinds));
+		if (!*tab) {
+			const auto i = ranges::find_if(kinds, [&](Saving::Kind kind) {
+				return ranges::contains(usage, kind, &ChatUsage::kind);
+			});
+			*tab = (i != end(kinds)) ? int(i - begin(kinds)) : 0;
+		}
+		Ui::AddSkip(inner);
+		const auto slider = inner->add(
+			object_ptr<Ui::SettingsSlider>(inner, st::settingsSlider),
+			st::settingsBigScalePadding);
+		for (const auto kind : kinds) {
+			slider->addSection(Text(KindPhrase(kind)));
+		}
+		slider->setActiveSectionFast(**tab);
+		const auto list = inner->add(object_ptr<Ui::VerticalLayout>(inner));
+		const auto fillList = [=](int index) {
+			list->clear();
+			const auto kind = kinds[index];
+			auto any = false;
+			Ui::AddSkip(list);
 			for (const auto &chat : usage) {
-				const auto peer = session->data().peer(chat.peer);
 				if (chat.kind != kind) {
 					continue;
-				} else if (base::take(first)) {
-					Ui::AddSkip(inner);
-					Ui::AddSubsectionTitle(inner, Value(KindPhrase(kind)));
 				}
+				any = true;
+				const auto peer = session->data().peer(chat.peer);
 				Settings::AddButtonWithLabel(
-					inner,
+					list,
 					rpl::single(peer->name()),
 					rpl::single(Ui::FormatSizeText(chat.total())),
 					st::settingsButtonNoIcon
@@ -1019,8 +1043,17 @@ void SetupStorageUsage(
 					controller->show(Box(ChatUsageBox, controller, chat, refresh));
 				});
 			}
-		}
-		Ui::AddSkip(inner);
+			if (!any) {
+				Ui::AddDividerText(list, Value(Phrase::UsageEmpty));
+			}
+			Ui::AddSkip(list);
+		};
+		fillList(**tab);
+		slider->sectionActivated(
+		) | rpl::on_next([=](int index) {
+			*tab = index;
+			fillList(index);
+		}, slider->lifetime());
 	};
 	(*refill)();
 }
