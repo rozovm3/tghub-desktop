@@ -81,6 +81,7 @@ namespace {
 const auto kIndexName = u"index"_q;
 constexpr auto kIndexVersion = quint32(2);
 constexpr auto kChatVersion = quint32(4);
+constexpr auto kRecordSizeHint = 256;
 constexpr auto kSaveDelay = crl::time(1000);
 constexpr auto kTranslucentOpacity = 0.5;
 constexpr auto kCleanupDelay = crl::time(10 * 1000);
@@ -1471,7 +1472,10 @@ void State::save() {
 			chat.file = GenerateKey(_folder);
 			_indexDirty = true;
 		}
-		auto data = EncryptedDescriptor();
+		// With a size (a hint, the buffer grows): without one there is no
+		// buffer to write to, only the reading side makes such a descriptor.
+		auto data = EncryptedDescriptor(quint32(
+			8 + chat.records.size() * kRecordSizeHint));
 		data.stream << kChatVersion << quint32(chat.records.size());
 		for (const auto &[id, record] : chat.records) {
 			WriteRecord(data.stream, record);
