@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_channel.h"
 #include "data/data_document.h"
 #include "data/data_forum_topic.h"
+#include "data/data_groups.h"
 #include "data/data_message_reaction_id.h"
 #include "data/data_media_types.h"
 #include "data/data_peer.h"
@@ -91,9 +92,6 @@ constexpr auto kClearedSuppress = TimeId(60);
 constexpr auto kDeletedListLimit = 200;
 constexpr auto kFileChunk = int64(64) * Media::Streaming::Loader::kPartSize;
 constexpr auto kChunkTag = uint64(0x5447480000000000ULL);
-// Copies of one album share a group of their own, apart from the rest
-// of the album that is still there.
-constexpr auto kGroupSalt = uint64(0x5447487542000000ULL);
 
 enum class MediaKind : quint32 {
 	None,
@@ -106,6 +104,8 @@ enum RecordFlag : quint32 {
 	Post = (1U << 1),
 	Burned = (1U << 2),
 	MediaRemoved = (1U << 3),
+	// I cleared the chat after that: not shown in its chats list row.
+	RowHidden = (1U << 4),
 };
 
 // Where the bytes go back to: the cache, the cache of streamed files, or
@@ -934,8 +934,10 @@ struct ItemDescriptor {
 	const auto copy = descriptor.copy;
 	const auto views = copy ? record.views : 0;
 	const auto editDate = copy ? record.editDate : TimeId();
-	const auto groupedId = (copy && record.groupedId)
-		? (record.groupedId ^ kGroupSalt)
+	// Without its media a copy isn't a part of the album any more.
+	const auto groupedId = (copy
+		&& (descriptor.photo || descriptor.document))
+		? record.groupedId
 		: uint64();
 	using Flag = MTPDmessage::Flag;
 	const auto flags = Flag::f_from_id
@@ -1024,6 +1026,11 @@ public:
 		not_null<HistoryItem*> item,
 		const HistoryMessageEdition &edition);
 	void restore(not_null<History*> history);
+	void copyRemoved(not_null<const HistoryItem*> item);
+	[[nodiscard]] HistoryItem *rowCopy(
+		PeerId peer,
+		MsgId topicRootId,
+		HistoryItem *last);
 
 	[[nodiscard]] const Copy *copy(not_null<const HistoryItem*> item) const;
 	[[nodiscard]] const Record *record(not_null<const HistoryItem*> item);
@@ -1101,6 +1108,14 @@ private:
 		const Record &record,
 		bool kept = false);
 	void restored(PeerId peer, MsgId id);
+	// True if the copy is created already, not after its media is read.
+	bool restoreOne(not_null<History*> history, const Record &record);
+	[[nodiscard]] const Record *rowRecord(
+		PeerId peer,
+		MsgId topicRootId,
+		HistoryItem *last);
+	void createRowCopy(PeerId peer, MsgId topicRootId);
+	void refreshRow(not_null<History*> history, MsgId topicRootId);
 	void replaceCopy(PeerId peer, const Record &record);
 
 	const not_null<Main::Session*> _session;
@@ -1112,6 +1127,9 @@ private:
 	std::optional<Storage::DatabasePointer> _media;
 	base::flat_map<DocumentId, std::pair<PeerId, MsgId>> _files;
 	base::flat_map<PeerId, TimeId> _cleared;
+	// Whether the media is kept isn't known yet, mediaKnown() makes a copy.
+	base::flat_set<std::pair<PeerId, MsgId>> _storing;
+	base::flat_set<std::pair<PeerId, MsgId>> _rowRequests;
 	base::flat_set<PeerId> _dirty;
 	bool _indexDirty = false;
 	base::Timer _saveTimer;
@@ -1522,11 +1540,15 @@ void State::forget(PeerId peer, MsgId original) {
 		return;
 	}
 	dropStored(j->second);
+	const auto topicRootId = j->second.topicRootId;
 	i->second.records.erase(j);
 	changed(peer);
 	if (const auto copy = findCopy(peer, original)) {
 		_copies.remove(copy);
 		copy->destroy();
+	}
+	if (const auto history = _session->data().historyLoaded(peer)) {
+		refreshRow(history, topicRootId);
 	}
 }
 
@@ -1560,6 +1582,9 @@ HistoryItem *State::createCopy(
 		.peer = history->peer->id,
 		.original = record.id,
 	});
+	// Not while it was being made: it had no media then, and its place in
+	// the album is by the original id.
+	history->owner().groups().registerMessage(result);
 	return result;
 }
 
@@ -1651,6 +1676,7 @@ void State::deleted(
 		const auto weak = base::make_weak(this);
 		const auto peerId = peer->id;
 		const auto id = item->id;
+		_storing.emplace(peerId, id);
 		storeMedia(peerId, id, media, record.kind, 0, [=](bool kept) {
 			if (const auto strong = weak.get()) {
 				strong->mediaKnown(peerId, id, 0, kept);
@@ -1671,6 +1697,124 @@ void State::cleared(not_null<History*> history) {
 	// they come back the next time it checks its local messages.
 	auto &chat = this->chat(peer);
 	chat.restored = false;
+
+	// But the chats list row doesn't go back to them.
+	auto hidden = false;
+	for (auto &[id, record] : chat.records) {
+		if (record.deleted && !(record.flags & RecordFlag::RowHidden)) {
+			record.flags |= RecordFlag::RowHidden;
+			hidden = true;
+		}
+	}
+	if (hidden) {
+		changed(peer);
+	}
+}
+
+void State::copyRemoved(not_null<const HistoryItem*> item) {
+	_copies.remove(item);
+}
+
+// The newest deleted message, if it is newer than the last one.
+const Record *State::rowRecord(
+		PeerId peer,
+		MsgId topicRootId,
+		HistoryItem *last) {
+	const auto i = _chats.find(peer);
+	if (i == end(_chats)) {
+		return nullptr;
+	} else if (!i->second.loaded) {
+		load(peer, i->second);
+	}
+	const auto &records = i->second.records;
+	for (auto j = end(records); j != begin(records);) {
+		--j;
+		const auto &record = j->second;
+		if (last && last->isRegular() && record.id <= last->id) {
+			return nullptr;
+		} else if (!record.deleted
+			|| (record.flags & RecordFlag::RowHidden)
+			|| (topicRootId && record.topicRootId != topicRootId)) {
+			continue;
+		} else if (last
+			&& !last->isRegular()
+			&& record.date <= last->date()) {
+			return nullptr;
+		}
+		return &record;
+	}
+	return nullptr;
+}
+
+HistoryItem *State::rowCopy(
+		PeerId peer,
+		MsgId topicRootId,
+		HistoryItem *last) {
+	const auto record = rowRecord(peer, topicRootId, last);
+	if (!record) {
+		return nullptr;
+	} else if (const auto copy = findCopy(peer, record->id)) {
+		return copy;
+	} else if (!_storing.contains(std::make_pair(peer, record->id))
+		&& _rowRequests.emplace(peer, topicRootId).second) {
+		// Not here: we may be asked while messages are being destroyed.
+		crl::on_main(this, [=] {
+			createRowCopy(peer, topicRootId);
+		});
+	}
+	return nullptr;
+}
+
+void State::createRowCopy(PeerId peer, MsgId topicRootId) {
+	_rowRequests.remove(std::make_pair(peer, topicRootId));
+	const auto history = _session->data().historyLoaded(peer);
+	const auto topic = (history && topicRootId)
+		? history->peer->forumTopicFor(topicRootId)
+		: nullptr;
+	if (!history || (topicRootId && !topic)) {
+		return;
+	}
+	const auto newest = rowRecord(
+		peer,
+		topicRootId,
+		topic ? topic->lastMessage() : history->lastMessage());
+	if (!newest) {
+		return;
+	}
+	// The row shows an album whole.
+	auto ids = std::vector<MsgId>{ newest->id };
+	if (const auto groupedId = newest->groupedId) {
+		for (const auto &[id, record] : chat(peer).records) {
+			if (record.deleted
+				&& record.groupedId == groupedId
+				&& id != ids.front()) {
+				ids.push_back(id);
+			}
+		}
+	}
+	auto now = false;
+	for (const auto id : ids) {
+		const auto &records = chat(peer).records;
+		const auto i = records.find(id);
+		if (i != end(records) && restoreOne(history, i->second)) {
+			now = true;
+		}
+	}
+	if (now) {
+		if (chat(peer).restored) {
+			history->checkLocalMessages();
+		}
+		refreshRow(history, topicRootId);
+	}
+}
+
+void State::refreshRow(not_null<History*> history, MsgId topicRootId) {
+	history->tghubRefreshChatListCopy();
+	if (const auto topic = topicRootId
+		? history->peer->forumTopicFor(topicRootId)
+		: nullptr) {
+		topic->tghubRefreshChatListCopy();
+	}
 }
 
 void State::edited(
@@ -1779,27 +1923,35 @@ void State::restore(not_null<History*> history) {
 	chat.restored = true;
 	auto now = false;
 	for (const auto &[id, record] : chat.records) {
-		if (!record.deleted || findCopy(peer, id)) {
-			continue;
-		}
-		const auto cached = ranges::any_of(record.stored, [](const auto &e) {
-			return (e.in != StoredIn::File);
-		});
-		if (!cached) {
-			restoreCopy(history, record);
+		if (record.deleted && restoreOne(history, record)) {
 			now = true;
-			continue;
 		}
-		const auto weak = base::make_weak(this);
-		putBack(record, [=] {
-			if (const auto strong = weak.get()) {
-				strong->restored(peer, id);
-			}
-		});
 	}
 	if (now) {
 		history->checkLocalMessages();
 	}
+}
+
+bool State::restoreOne(not_null<History*> history, const Record &record) {
+	const auto peer = history->peer->id;
+	const auto id = record.id;
+	if (findCopy(peer, id) || _storing.contains(std::make_pair(peer, id))) {
+		return false;
+	}
+	const auto cached = ranges::any_of(record.stored, [](const auto &e) {
+		return (e.in != StoredIn::File);
+	});
+	if (!cached) {
+		restoreCopy(history, record);
+		return true;
+	}
+	const auto weak = base::make_weak(this);
+	putBack(record, [=] {
+		if (const auto strong = weak.get()) {
+			strong->restored(peer, id);
+		}
+	});
+	return false;
 }
 
 // The bytes go back to the caches before the media asks for them.
@@ -1884,8 +2036,14 @@ void State::restored(PeerId peer, MsgId id) {
 		return;
 	}
 	const auto history = _session->data().history(peer);
+	const auto topicRootId = i->second.topicRootId;
 	restoreCopy(history, i->second);
-	history->checkLocalMessages();
+	if (chat(peer).restored) {
+		// Otherwise it is only for the chats list row, the rest of the
+		// copies are created when the chat is opened.
+		history->checkLocalMessages();
+	}
+	refreshRow(history, topicRootId);
 }
 
 Storage::Cache::Database &State::media() {
@@ -1987,6 +2145,9 @@ void State::storeUncached(
 }
 
 void State::mediaKnown(PeerId peer, MsgId id, TimeId version, bool kept) {
+	if (!version) {
+		_storing.remove(std::make_pair(peer, id));
+	}
 	auto &records = chat(peer).records;
 	const auto i = records.find(id);
 	if (i == end(records)) {
@@ -2010,8 +2171,10 @@ void State::mediaKnown(PeerId peer, MsgId id, TimeId version, bool kept) {
 		return;
 	}
 	const auto history = _session->data().history(peer);
+	const auto topicRootId = record.topicRootId;
 	restoreCopy(history, record, kept);
 	history->checkLocalMessages();
+	refreshRow(history, topicRootId);
 }
 
 // What is kept of the media goes, the copy or the version shows that the
@@ -2316,9 +2479,11 @@ void State::replaceCopy(PeerId peer, const Record &record) {
 	if (const auto copy = findCopy(peer, record.id)) {
 		_copies.remove(copy);
 		const auto history = copy->history();
+		const auto topicRootId = record.topicRootId;
 		copy->destroy();
 		restoreCopy(history, record);
 		history->checkLocalMessages();
+		refreshRow(history, topicRootId);
 	}
 }
 
@@ -2415,6 +2580,17 @@ void ShowDeleted(
 
 [[nodiscard]] QString BurnedIcon() {
 	return QString::fromUtf8("\xF0\x9F\x94\xA5"); // Fire.
+}
+
+// The kept messages of an album stay in it with the live ones.
+[[nodiscard]] bool HasInAlbum(
+		not_null<const State*> state,
+		not_null<const HistoryItem*> item,
+		bool copy) {
+	const auto group = item->history()->owner().groups().find(item);
+	return group && ranges::any_of(group->items, [&](const auto &part) {
+		return (state->copy(part) != nullptr) == copy;
+	});
 }
 
 [[nodiscard]] QString DeletedLabel(const Saving::Settings &settings) {
@@ -2521,6 +2697,35 @@ bool IsCopy(not_null<const HistoryItem*> item) {
 	return state && state->copy(item);
 }
 
+MsgId CopyOriginalId(not_null<const HistoryItem*> item) {
+	const auto state = Lookup(item);
+	const auto copy = state ? state->copy(item) : nullptr;
+	return copy ? copy->original : MsgId();
+}
+
+void CopyRemoved(not_null<const HistoryItem*> item) {
+	if (const auto state = Lookup(item)) {
+		state->copyRemoved(item);
+	}
+}
+
+HistoryItem *ChatListCopy(not_null<const History*> history) {
+	const auto state = Lookup(&history->session());
+	return (state && !history->peer->migrateTo())
+		? state->rowCopy(history->peer->id, MsgId(), history->lastMessage())
+		: nullptr;
+}
+
+HistoryItem *ChatListCopy(not_null<const Data::ForumTopic*> topic) {
+	const auto state = Lookup(&topic->session());
+	return state
+		? state->rowCopy(
+			topic->peer()->id,
+			topic->rootId(),
+			topic->lastMessage())
+		: nullptr;
+}
+
 QString DateLabel(not_null<const HistoryItem*> item, bool edited) {
 	const auto state = Lookup(item);
 	if (!state) {
@@ -2533,15 +2738,22 @@ QString DateLabel(not_null<const HistoryItem*> item, bool edited) {
 	if (!state->copy(item)) {
 		const auto burned = HoldsSelfDestruct(item)
 			&& !item->isUnreadMedia();
+		const auto deletedPart = HasInAlbum(state, item, true)
+			? DeletedLabel(settings)
+			: QString();
 		// Telegram's own "edited" stays unless it is changed or joined.
 		if (edited
 			&& (UsesIcons(settings)
 				|| !settings.editedLabel.isEmpty()
-				|| burned)) {
+				|| burned
+				|| !deletedPart.isEmpty())) {
 			result.push_back(editedLabel);
 		}
 		if (burned) {
 			result.push_back(burnedLabel);
+		}
+		if (!deletedPart.isEmpty()) {
+			result.push_back(deletedPart);
 		}
 		return result.join(QChar(' '));
 	}
@@ -2563,11 +2775,13 @@ QString DateLabel(not_null<const HistoryItem*> item, bool edited) {
 
 TranslucentScope::TranslucentScope(
 		QPainter &p,
-		not_null<const HistoryItem*> item) {
+		not_null<const HistoryItem*> item,
+		bool albumPart) {
 	const auto state = Lookup(item);
 	if (state
 		&& (state->settings().flags & Saving::Flag::Translucent)
-		&& state->copy(item)) {
+		&& state->copy(item)
+		&& (HasInAlbum(state, item, false) == albumPart)) {
 		_painter = &p;
 		_was = p.opacity();
 		p.setOpacity(_was * kTranslucentOpacity);

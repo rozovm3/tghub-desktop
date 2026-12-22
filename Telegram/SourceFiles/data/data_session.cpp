@@ -3476,7 +3476,8 @@ void Session::processMessagesDeleted(
 		}
 	}
 	for (const auto &history : historiesToCheck) {
-		if (!history->chatListMessageKnown()) {
+		if (!history->chatListMessageKnown()
+			|| !history->lastMessageKnown()) { // TGHub: the row shows a copy.
 			history->requestChatListMessage();
 		}
 	}
@@ -3501,7 +3502,8 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 		}
 	}
 	for (const auto &history : historiesToCheck) {
-		if (!history->chatListMessageKnown()) {
+		if (!history->chatListMessageKnown()
+			|| !history->lastMessageKnown()) { // TGHub: the row shows a copy.
 			history->requestChatListMessage();
 		}
 	}

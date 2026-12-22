@@ -429,6 +429,9 @@ public:
 	Dialogs::BadgesState chatListBadgesState() const override;
 	HistoryItem *chatListMessage() const override;
 	bool chatListMessageKnown() const override;
+	// TGHub: the kept deleted message of the chats list row was added,
+	// replaced or removed.
+	void tghubRefreshChatListCopy();
 	[[nodiscard]] HistoryItem *chatListPreviewMessage() const;
 	[[nodiscard]] bool chatListPreviewMessageUnread(
 		not_null<const HistoryItem*> item);

@@ -597,7 +597,11 @@ void AddReadUntilAction(
 	}
 	const auto session = &item->history()->session();
 	if (const auto group = session->data().groups().find(item)) {
-		item = group->items.back();
+		for (const auto &part : group->items) {
+			if (part->isRegular()) { // Not a kept deleted message.
+				item = part;
+			}
+		}
 	}
 	const auto weak = base::make_weak(session);
 	const auto itemId = item->fullId();

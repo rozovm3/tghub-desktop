@@ -14,11 +14,19 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/ui/dialogs_message_view.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "tghub/tghub_message_history.h"
 
 namespace Data {
 namespace {
 
 constexpr auto kMaxItemsInGroup = 10;
+
+// TGHub: a kept deleted message has a client-side id, in its album it stays
+// where it was.
+[[nodiscard]] MsgId IdInGroup(not_null<const HistoryItem*> item) {
+	const auto original = TGHub::MessageHistory::CopyOriginalId(item);
+	return original ? original : item->id;
+}
 
 } // namespace
 
@@ -47,7 +55,8 @@ void Groups::registerMessage(not_null<HistoryItem*> item) {
 	}
 	const auto i = _groups.emplace(item->groupId(), Group()).first;
 	auto &items = i->second.items;
-	if (items.size() < kMaxItemsInGroup) {
+	if (items.size() < kMaxItemsInGroup
+		|| TGHub::MessageHistory::IsCopy(item)) { // The original may be here.
 		items.insert(findPositionForItem(items, item), item);
 		if (items.size() > 1) {
 			refreshViews(items);
@@ -124,9 +133,9 @@ HistoryItemsList::const_iterator Groups::findPositionForItem(
 		const HistoryItemsList &group,
 		not_null<HistoryItem*> item) {
 	const auto last = end(group);
-	const auto itemId = item->id;
+	const auto itemId = IdInGroup(item);
 	for (auto result = begin(group); result != last; ++result) {
-		if ((*result)->id > itemId) {
+		if (IdInGroup(*result) > itemId) {
 			return result;
 		}
 	}

@@ -123,6 +123,7 @@ public:
 	void setRealRootId(MsgId realId);
 	void readTillEnd();
 	void requestChatListMessage();
+	void tghubRefreshChatListCopy(); // As in History.
 
 	void applyTopic(const MTPDforumTopic &data);
 

@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "layout/layout_selection.h"
 #include "media/streaming/media_streaming_utility.h"
 #include "storage/storage_shared_media.h"
+#include "tghub/tghub_message_history.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/message_bubble.h"
 #include "ui/grouped_layout.h"
@@ -437,6 +438,10 @@ void GroupedMedia::draw(QPainter &p, const PaintContext &context) const {
 		if (!part.cache.isNull()) {
 			wasCache = true;
 		}
+		const auto translucent = TGHub::MessageHistory::TranslucentScope(
+			p,
+			part.item,
+			true);
 		part.content->drawGrouped(
 			p,
 			partContext,

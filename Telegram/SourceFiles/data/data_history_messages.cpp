@@ -681,7 +681,9 @@ std::shared_ptr<HistoryHeldMessages> HoldHistoryMessages(
 	result->ids.emplace(item->id);
 	if (const auto group = item->history()->owner().groups().find(item)) {
 		for (const auto &member : group->items) {
-			result->ids.emplace(member->id);
+			if (member->isRegular()) { // TGHub: not a kept deleted one.
+				result->ids.emplace(member->id);
+			}
 		}
 	}
 	result->span = { result->ids.front(), result->ids.back() };

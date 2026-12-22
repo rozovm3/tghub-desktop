@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_unread_things.h"
 #include "main/main_session.h"
 #include "tghub/tghub_hide_read.h"
+#include "tghub/tghub_message_history.h"
 #include "ui/text/text_custom_emoji.h"
 #include "ui/text/text_utilities.h"
 
@@ -599,7 +600,25 @@ void ForumTopic::setLastMessage(HistoryItem *item) {
 			growLastKnownServerMessageId(item->id);
 		}
 	}
-	setChatListMessage(item);
+	// TGHub: a kept deleted message newer than the last one.
+	const auto copy = TGHub::MessageHistory::ChatListCopy(this);
+	setChatListMessage(copy ? copy : item);
+}
+
+void ForumTopic::tghubRefreshChatListCopy() {
+	const auto was = _chatListMessage.value_or(nullptr);
+	const auto copy = TGHub::MessageHistory::ChatListCopy(this);
+	const auto now = copy ? copy : lastMessage();
+	if (was != now) {
+		_chatListMessage = std::nullopt;
+		if (now || lastMessageKnown()) {
+			setChatListMessage(now);
+		}
+	}
+	if (copy || inChatList()) {
+		updateChatListExistence();
+		updateChatListEntry();
+	}
 }
 
 void ForumTopic::setChatListMessage(HistoryItem *item) {
@@ -738,7 +757,7 @@ int ForumTopic::fixedOnTopIndex() const {
 bool ForumTopic::shouldBeInChatList() const {
 	return isPinnedDialog(FilterId())
 		|| !lastMessageKnown()
-		|| (lastMessage() != nullptr);
+		|| (chatListMessage() != nullptr); // TGHub: or a kept deleted one.
 }
 
 HistoryItem *ForumTopic::lastMessage() const {
@@ -871,6 +890,9 @@ void ForumTopic::maybeSetLastMessage(not_null<HistoryItem*> item) {
 }
 
 void ForumTopic::applyItemRemoved(MsgId id) {
+	// TGHub: the row may show a kept deleted message, not the last one.
+	const auto shown = _chatListMessage.value_or(nullptr);
+	const auto copy = shown && IsClientMsgId(shown->id);
 	if (const auto lastItem = lastMessage()) {
 		if (lastItem->id == id) {
 			_lastMessage = std::nullopt;
@@ -886,6 +908,12 @@ void ForumTopic::applyItemRemoved(MsgId id) {
 			_chatListMessage = std::nullopt;
 			requestChatListMessage();
 		}
+	}
+	if (copy) {
+		requestChatListMessage();
+	}
+	if (_chatListMessage.value_or(nullptr) != shown) {
+		tghubRefreshChatListCopy();
 	}
 }
 
@@ -953,6 +981,10 @@ void ForumTopic::allowChatListMessageResolve() {
 }
 
 HistoryItem *ForumTopic::chatListMessage() const {
+	if (const auto shown = _chatListMessage.value_or(nullptr)
+		; shown && TGHub::MessageHistory::IsCopy(shown)) { // TGHub
+		return shown;
+	}
 	return _lastMessage.value_or(nullptr);
 }
 

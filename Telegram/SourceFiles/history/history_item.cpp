@@ -4688,6 +4688,11 @@ bool HistoryItem::unread(not_null<Data::Thread*> thread) const {
 		return true;
 	}
 
+	// TGHub: a kept deleted message of mine stays read by the other side.
+	if (const auto id = TGHub::MessageHistory::CopyOriginalId(this)) {
+		return out() && (id > _history->outboxReadTillId());
+	}
+
 	return out() || (_flags & MessageFlag::ClientSideUnread);
 }
 

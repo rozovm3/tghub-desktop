@@ -18,6 +18,10 @@ class QPainter;
 struct HistoryMessageEdition;
 struct TextWithEntities;
 
+namespace Data {
+class ForumTopic;
+} // namespace Data
+
 namespace Main {
 class Account;
 class Domain;
@@ -126,15 +130,35 @@ void Restore(not_null<History*> history);
 
 [[nodiscard]] bool IsCopy(not_null<const HistoryItem*> item);
 
+// The id the message had on the server, zero if it isn't a copy.
+[[nodiscard]] MsgId CopyOriginalId(not_null<const HistoryItem*> item);
+
+// A message is being destroyed: from now on it isn't a copy.
+void CopyRemoved(not_null<const HistoryItem*> item);
+
+// The row of a chat or a topic in the chats list goes on showing a deleted
+// message we keep until a newer one comes: the copy of the newest kept
+// message, if it is newer than the last message, otherwise null. Only the
+// row looks at it: Telegram's last message, unread counters and read state
+// don't change. A copy that isn't in the memory yet is created a bit later
+// and calls tghubRefreshChatListCopy().
+[[nodiscard]] HistoryItem *ChatListCopy(not_null<const History*> history);
+[[nodiscard]] HistoryItem *ChatListCopy(
+	not_null<const Data::ForumTopic*> topic);
+
 // Text before the time in the bottom info, empty to keep Telegram's.
 [[nodiscard]] QString DateLabel(
 	not_null<const HistoryItem*> item,
 	bool edited);
 
-// Paints a copy semi-transparent while it lives, if the setting is on.
+// Paints a copy semi-transparent while it lives, if the setting is on. An
+// album with both kept and live messages is painted by parts.
 class TranslucentScope final {
 public:
-	TranslucentScope(QPainter &p, not_null<const HistoryItem*> item);
+	TranslucentScope(
+		QPainter &p,
+		not_null<const HistoryItem*> item,
+		bool albumPart = false);
 	~TranslucentScope();
 
 private:

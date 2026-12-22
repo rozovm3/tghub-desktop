@@ -217,6 +217,7 @@ void History::setHasPendingResizedItems() {
 }
 
 void History::itemRemoved(not_null<HistoryItem*> item) {
+	TGHub::MessageHistory::CopyRemoved(item);
 	if (const auto hint = _topMessageHint.get()) {
 		hint->itemRemoved(item);
 	}
@@ -2970,7 +2971,11 @@ void History::allowChatListMessageResolve() {
 }
 
 void History::resolveChatListMessageGroup() {
-	const auto item = _chatListMessage.value_or(nullptr);
+	// TGHub: a kept deleted message has no album on the server.
+	const auto shown = _chatListMessage.value_or(nullptr);
+	const auto item = (shown && TGHub::MessageHistory::IsCopy(shown))
+		? lastMessage()
+		: shown;
 	if (!(_flags & Flag::ResolveChatListMessage)
 		|| !item
 		|| !hasOrphanMediaGroupPart()) {
@@ -3275,6 +3280,10 @@ void History::setChatListMessage(HistoryItem *item) {
 
 auto History::computeChatListMessageFromLast() const
 -> std::optional<HistoryItem*> {
+	// TGHub: a kept deleted message newer than the last one.
+	if (const auto copy = TGHub::MessageHistory::ChatListCopy(this)) {
+		return copy;
+	}
 	if (!_lastMessage) {
 		return _lastMessage;
 	}
@@ -3327,6 +3336,26 @@ void History::setChatListMessageFromLast() {
 		setChatListMessage(*good);
 	} else {
 		setChatListMessageUnknown();
+	}
+}
+
+void History::tghubRefreshChatListCopy() {
+	if (peer->migrateTo()) {
+		return;
+	}
+	const auto was = chatListMessage();
+	const auto copy = TGHub::MessageHistory::ChatListCopy(this);
+	if ((was != copy)
+		&& (copy || (was && TGHub::MessageHistory::IsCopy(was)))) {
+		setChatListMessageUnknown();
+		setChatListMessageFromLast();
+	}
+	if (!lastMessageKnown() || !chatListMessageKnown()) {
+		requestChatListMessage();
+	}
+	if (copy || inChatList()) {
+		updateChatListExistence();
+		updateChatListEntry();
 	}
 }
 
@@ -3456,7 +3485,8 @@ void History::applyChatListGroup(
 			}
 		}
 		if (!ranges::contains(items, not_null(*_lastMessage))
-			|| !ranges::contains(items, not_null(*_chatListMessage))) {
+			|| (!TGHub::MessageHistory::IsCopy(*_chatListMessage)
+				&& !ranges::contains(items, not_null(*_chatListMessage)))) {
 			return;
 		}
 		_loadedAtBottom = true;
@@ -3541,7 +3571,9 @@ bool History::shouldBeInChatList() const {
 	}
 	const auto last = lastMessage();
 	return !lastMessageKnown()
-		|| (last != nullptr && !isNewPeerMessage(last));
+		|| (last != nullptr && !isNewPeerMessage(last))
+		|| (chatListMessage() // TGHub: the row shows a kept deleted one.
+			&& TGHub::MessageHistory::IsCopy(chatListMessage()));
 }
 
 bool History::isNewPeerMessage(not_null<HistoryItem*> item) const {
