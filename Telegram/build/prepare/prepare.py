@@ -2076,8 +2076,14 @@ stage('tmarkdown', """
 # revisions ride in the version for that, and the counter in front of them
 # flushes a cache whose generated source the CI prune had already deleted.
 # The wallet-engine patch rewrites those sources, so it is a dependency here.
+# TGHub: the TGHub Sync client core (https://github.com/rozovm3/tghub-sync-core, MIT) joins the same archive,
+# pinned to a commit. Its lock file (upstream's plus the core's five packages) lives in our tree, so the
+# core's revision and the lock's hash ride in the version as the other revisions do.
+tghubSyncRevision = '39822f34d6608a2a0c634a972b4a7c39953aee40'
+tghubSyncLock = os.path.join(scriptPath, 'tghub', 'tdesktop_rust.Cargo.lock')
+tghubSyncLockHash = hashlib.sha256(open(tghubSyncLock, 'rb').read()).hexdigest()[:12]
 stage('tdesktop_rust', """
-version: 3.""" + tlottieRevision + '.' + walletEngineRevision + '.' + tinyasrRevision + '.' + tinylidRevision + '.' + tmathRevision + '.' + tmarkdownRevision + """
+version: 3.""" + tlottieRevision + '.' + walletEngineRevision + '.' + tinyasrRevision + '.' + tinylidRevision + '.' + tmathRevision + '.' + tmarkdownRevision + '.tghub-sync.' + tghubSyncRevision + '.' + tghubSyncLockHash + """
 depends:patches/wallet-engine.patch
 depends:patches/tdesktop_rust/Cargo.toml
 depends:patches/tdesktop_rust/Cargo.lock
@@ -2106,8 +2112,10 @@ win:
     echo pub use ::tinylid;>> src\\lib.rs
     echo pub use ::tmath_c;>> src\\lib.rs
     echo pub use ::tmarkdown_c;>> src\\lib.rs
+    echo pub use ::tghub_sync_ffi;>> src\\lib.rs
     copy /Y ..\\patches\\tdesktop_rust\\Cargo.toml .
-    copy /Y ..\\patches\\tdesktop_rust\\Cargo.lock .
+    echo tghub-sync-ffi = { git = "https://github.com/rozovm3/tghub-sync-core", rev = """ + "\"" + tghubSyncRevision + "\"" + """ }>> Cargo.toml
+    copy /Y """ + tghubSyncLock.replace('/', '\\') + """ Cargo.lock
     cargo rustc --locked --lib --release ^
         --crate-type staticlib --crate-type cdylib ^
         %RUST_BUILD_STD% ^

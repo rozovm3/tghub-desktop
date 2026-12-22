@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tghub/tghub_lang.h"
 #include "tghub/tghub_message_history.h"
 #include "tghub/tghub_saving.h"
+#include "tghub/tghub_sync_core.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/single_choice_box.h"
 #include "ui/layers/generic_box.h"
@@ -1186,6 +1187,8 @@ TGHubSection::TGHubSection(
 	Ui::AddDivider(content);
 
 	SetupAppIcon(content);
+	Ui::AddSkip(content);
+	Ui::AddDividerText(content, rpl::single(SyncCoreStatus()));
 
 	Ui::ResizeFitChild(this, content);
 }

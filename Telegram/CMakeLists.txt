@@ -2964,6 +2964,9 @@ PRIVATE
     tghub/tghub_settings.h
     tghub/tghub_stories.cpp
     tghub/tghub_stories.h
+    tghub/tghub_sync.h
+    tghub/tghub_sync_core.cpp
+    tghub/tghub_sync_core.h
     tray_accounts_menu.h
     tray.cpp
     tray.h

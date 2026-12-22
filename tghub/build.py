@@ -131,6 +131,23 @@ def prepare():
         fail('run it from cmd or PowerShell, not Git Bash or MSYS2.')
     script = os.path.join(REPO, 'Telegram', 'build', 'prepare', 'prepare.py')
     run_in_vs('python "%s" silent' % script, BUILD_PATH)
+    check_rust_bundle()
+
+
+def check_rust_bundle():
+    # RUSTSEC-2026-0620: curve25519-dalek's AVX-512 backend is compiled only
+    # by a nightly rustc; the pinned stable toolchain never builds it. Fail
+    # if it ever reaches the archive (its symbol names are in the .lib).
+    lib = os.path.join(BUILD_PATH, 'Libraries', 'win64', 'tdesktop_rust',
+                       'out', 'lib', 'tdesktop_rust.lib')
+    if not os.path.isfile(lib):
+        return
+    data = open(lib, 'rb').read()
+    for name in re.findall(rb'[\x21-\x7e]*curve25519_dalek[\x21-\x7e]*', data):
+        if b'avx512' in name or b'ifma' in name:
+            fail("curve25519-dalek's AVX-512 backend is in tdesktop_rust.lib"
+                 ' (RUSTSEC-2026-0620).')
+    print('[TGHub] tdesktop_rust.lib: no curve25519-dalek AVX-512 code.')
 
 
 def configure():
@@ -151,6 +168,7 @@ def build(config='Release'):
         configure()
     # Each compiler takes 1-3 GB with the precompiled header: a few at a
     # time, or a 16 GB machine runs out of memory (C1060, C3859).
+    check_rust_bundle()
     jobs = int(os.environ.get('TGHUB_JOBS', '4'))
     run_in_vs('cmake --build out --config %s --target Telegram'
               ' -- /m:1 /p:CL_MPCount=%d' % (config, jobs), REPO)
