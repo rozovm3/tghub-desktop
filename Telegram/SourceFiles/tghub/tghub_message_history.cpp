@@ -870,7 +870,10 @@ struct FileCopy {
 		MTPVector<MTPMessageReactor>());
 }
 
-[[nodiscard]] MTPMessageReplyHeader ReplyToMTP(const Record &record) {
+// Nothing if it isn't a reply: an empty MTP value has no type, and asking for
+// it is a failed assertion.
+[[nodiscard]] std::optional<MTPMessageReplyHeader> ReplyToMTP(
+		const Record &record) {
 	using Flag = MTPDmessageReplyHeader::Flag;
 	const auto topic = record.topicRootId;
 	const auto inTopic = topic && (topic != MsgId(Data::ForumTopic::kGeneralId));
@@ -880,7 +883,7 @@ struct FileCopy {
 		? topic
 		: MsgId();
 	if (!to) {
-		return MTPMessageReplyHeader();
+		return std::nullopt;
 	}
 	const auto top = (inTopic && to != topic) ? topic : MsgId();
 	return MTP_messageReplyHeader(
@@ -939,9 +942,7 @@ struct ItemDescriptor {
 		| ((record.flags & RecordFlag::Post) ? Flag::f_post : Flag())
 		| (record.postAuthor.isEmpty() ? Flag() : Flag::f_post_author)
 		| (groupedId ? Flag::f_grouped_id : Flag())
-		| ((reply.type() == mtpc_messageReplyHeader)
-			? Flag::f_reply_to
-			: Flag())
+		| (reply ? Flag::f_reply_to : Flag())
 		| (record.forward ? Flag::f_fwd_from : Flag())
 		| (reactions ? Flag::f_reactions : Flag())
 		| (views ? Flag::f_views : Flag())
@@ -960,7 +961,7 @@ struct ItemDescriptor {
 		MTPlong(), // via_bot_id
 		MTPlong(), // via_business_bot_id
 		MTPPeer(), // guestchat_via_from
-		reply,
+		reply.value_or(MTPMessageReplyHeader()),
 		MTP_int(descriptor.date),
 		MTP_string(),
 		MTP_messageMediaEmpty(),
