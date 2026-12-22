@@ -102,10 +102,18 @@ enum class MediaKind : quint32 {
 enum RecordFlag : quint32 {
 	Out = (1U << 0),
 	Post = (1U << 1),
+	// Self-destructing media I opened, or out of time, but kept. The same on
+	// all platforms (docs/spec/message-history.md). Without the two flags
+	// below the copy was made by "Mark as viewed": the sender was told and
+	// the message wasn't deleted. So were all burned ones of older versions.
 	Burned = (1U << 2),
 	MediaRemoved = (1U << 3),
 	// I cleared the chat after that: not shown in its chats list row.
 	RowHidden = (1U << 4),
+	// Burned: opened, the sender wasn't told from here, then deleted.
+	BurnedUnsent = (1U << 5),
+	// Burned: marked as viewed, then deleted.
+	BurnedRemoved = (1U << 6),
 };
 
 // Where the bytes go back to: the cache, the cache of streamed files, or
@@ -194,11 +202,97 @@ struct Copy {
 
 bool KeepingForMe = false;
 
+// Whether the message was deleted, not only marked as viewed.
+[[nodiscard]] bool WasDeleted(const Record &record) {
+	return record.deleted
+		&& (!(record.flags & RecordFlag::Burned)
+			|| (record.flags
+				& (RecordFlag::BurnedUnsent | RecordFlag::BurnedRemoved)));
+}
+
+// The numbers of the kinds of formatting on the disk. Ours: they never change
+// or get reused, whatever upstream does to the order of its enum. They are the
+// numbers of upstream's enum in 7.5.3, so what was saved before reads as it is.
+// A new kind of upstream gets the next free number here (and in EntityFromCode).
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(error: 4062) // A kind isn't handled in the switch.
+#endif // _MSC_VER
+[[nodiscard]] qint32 EntityCode(EntityType type) {
+	switch (type) {
+	case EntityType::Invalid: return 0;
+	case EntityType::Url: return 1;
+	case EntityType::CustomUrl: return 2;
+	case EntityType::Email: return 3;
+	case EntityType::Hashtag: return 4;
+	case EntityType::Cashtag: return 5;
+	case EntityType::Mention: return 6;
+	case EntityType::MentionName: return 7;
+	case EntityType::CustomEmoji: return 8;
+	case EntityType::BotCommand: return 9;
+	case EntityType::MediaTimestamp: return 10;
+	case EntityType::Colorized: return 11;
+	case EntityType::Phone: return 12;
+	case EntityType::BankCard: return 13;
+	case EntityType::TonAddress: return 14;
+	case EntityType::Bold: return 15;
+	case EntityType::Semibold: return 16;
+	case EntityType::Italic: return 17;
+	case EntityType::Underline: return 18;
+	case EntityType::StrikeOut: return 19;
+	case EntityType::Code: return 20;
+	case EntityType::Pre: return 21;
+	case EntityType::Blockquote: return 22;
+	case EntityType::Spoiler: return 23;
+	case EntityType::Subscript: return 24;
+	case EntityType::Superscript: return 25;
+	case EntityType::Marked: return 26;
+	case EntityType::FormattedDate: return 27;
+	}
+	return 0;
+}
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif // _MSC_VER
+
+[[nodiscard]] EntityType EntityFromCode(qint32 code) {
+	switch (code) {
+	case 1: return EntityType::Url;
+	case 2: return EntityType::CustomUrl;
+	case 3: return EntityType::Email;
+	case 4: return EntityType::Hashtag;
+	case 5: return EntityType::Cashtag;
+	case 6: return EntityType::Mention;
+	case 7: return EntityType::MentionName;
+	case 8: return EntityType::CustomEmoji;
+	case 9: return EntityType::BotCommand;
+	case 10: return EntityType::MediaTimestamp;
+	case 11: return EntityType::Colorized;
+	case 12: return EntityType::Phone;
+	case 13: return EntityType::BankCard;
+	case 14: return EntityType::TonAddress;
+	case 15: return EntityType::Bold;
+	case 16: return EntityType::Semibold;
+	case 17: return EntityType::Italic;
+	case 18: return EntityType::Underline;
+	case 19: return EntityType::StrikeOut;
+	case 20: return EntityType::Code;
+	case 21: return EntityType::Pre;
+	case 22: return EntityType::Blockquote;
+	case 23: return EntityType::Spoiler;
+	case 24: return EntityType::Subscript;
+	case 25: return EntityType::Superscript;
+	case 26: return EntityType::Marked;
+	case 27: return EntityType::FormattedDate;
+	}
+	return EntityType::Invalid; // Saved by a newer version: just the text.
+}
+
 void WriteText(QDataStream &stream, const TextWithEntities &text) {
 	stream << text.text << quint32(text.entities.size());
 	for (const auto &entity : text.entities) {
 		stream
-			<< qint32(entity.type())
+			<< EntityCode(entity.type())
 			<< qint32(entity.offset())
 			<< qint32(entity.length())
 			<< entity.data();
@@ -210,16 +304,18 @@ void WriteText(QDataStream &stream, const TextWithEntities &text) {
 	auto count = quint32();
 	stream >> result.text >> count;
 	for (auto i = quint32(); i != count; ++i) {
-		auto type = qint32();
+		auto code = qint32();
 		auto offset = qint32();
 		auto length = qint32();
 		auto data = QString();
-		stream >> type >> offset >> length >> data;
+		stream >> code >> offset >> length >> data;
 		if (stream.status() != QDataStream::Ok) {
 			return result;
 		}
-		auto entity = EntityInText(EntityType(type), offset, length, data);
-		if (entity.validForText(result.text.size())) {
+		const auto type = EntityFromCode(code);
+		auto entity = EntityInText(type, offset, length, data);
+		if (type != EntityType::Invalid
+			&& entity.validForText(result.text.size())) {
 			result.entities.push_back(std::move(entity));
 		}
 	}
@@ -1594,9 +1690,28 @@ void State::deleted(
 		bool burned) {
 	const auto now = base::unixtime::now();
 	auto histories = base::flat_set<not_null<History*>>();
+	const auto wasCleared = [&](not_null<PeerData*> peer) {
+		const auto i = _cleared.find(peer->id);
+		return (i != end(_cleared)) && (i->second + kClearedSuppress > now);
+	};
 	for (const auto &item : items) {
 		const auto history = item->history();
 		const auto peer = history->peer;
+		if (!byMe && !burned && item->isRegular() && !wasCleared(peer)) {
+			// The copy was made by "Mark as viewed", now the message is
+			// deleted. It may already be a service one, "expired".
+			const auto known = record(item);
+			if (known && known->deleted && !WasDeleted(*known)) {
+				auto &viewed = this->chat(peer->id).records[item->id];
+				viewed.flags |= RecordFlag::BurnedRemoved;
+				viewed.changed = viewed.deleted = now;
+				changed(peer->id);
+				if (const auto copy = findCopy(peer->id, item->id)) {
+					history->owner().requestItemViewRefresh(copy);
+				}
+				continue;
+			}
+		}
 		if (byMe && copy(item)) {
 			const auto original = _copies[item].original;
 			_copies.remove(item);
@@ -1611,8 +1726,7 @@ void State::deleted(
 				? Saving::KeepsForMe(peer)
 				: Saving::SavesDeleted(peer))) {
 			continue;
-		} else if (const auto i = _cleared.find(peer->id)
-			; i != end(_cleared) && i->second + kClearedSuppress > now) {
+		} else if (wasCleared(peer)) {
 			continue;
 		}
 		if (const auto known = record(item); known && known->deleted) {
@@ -1624,6 +1738,9 @@ void State::deleted(
 		const auto selfDestructing = item->media()
 			&& item->media()->ttlSeconds();
 		const auto withMedia = selfDestructing || Saving::SavesMedia(peer);
+		const auto opened = selfDestructing
+			&& !item->out()
+			&& !item->isUnreadMedia();
 		noteKind(peer);
 		auto &chat = this->chat(peer->id);
 		auto &record = chat.records[item->id];
@@ -1634,7 +1751,11 @@ void State::deleted(
 		record.from = item->from()->id;
 		record.flags = (item->out() ? RecordFlag::Out : 0)
 			| (item->isPost() ? RecordFlag::Post : 0)
-			| (burned ? RecordFlag::Burned : 0);
+			| (burned
+				? RecordFlag::Burned
+				: opened
+				? (RecordFlag::Burned | RecordFlag::BurnedUnsent)
+				: 0);
 		record.text = DescribedText(item, formatting);
 		record.replyTo = item->replyToId();
 		record.topicRootId = item->topicRootId();
@@ -2766,8 +2887,9 @@ QString DateLabel(not_null<const HistoryItem*> item, bool edited) {
 	}
 	if (record && (record->flags & RecordFlag::Burned)) {
 		result.push_back(burnedLabel);
-	} else if (const auto deleted = DeletedLabel(settings)
-		; !deleted.isEmpty()) {
+	}
+	if (const auto deleted = DeletedLabel(settings)
+		; !deleted.isEmpty() && (!record || WasDeleted(*record))) {
 		result.push_back(deleted);
 	}
 	return result.join(QChar(' '));
