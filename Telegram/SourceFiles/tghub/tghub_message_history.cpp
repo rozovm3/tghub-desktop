@@ -1225,9 +1225,10 @@ public:
 	[[nodiscard]] const Saving::Settings &settings() const;
 
 	[[nodiscard]] std::vector<ChatUsage> usage();
-	void clearUsage(PeerId peer, const std::vector<UsageKind> &kinds);
+	// False if some of it can't be read now and stays.
+	bool clearUsage(PeerId peer, const std::vector<UsageKind> &kinds);
 	[[nodiscard]] std::vector<const Record*> deletedIn(PeerId peer);
-	void clearDeleted(PeerId peer);
+	bool clearDeleted(PeerId peer); // The same.
 	[[nodiscard]] HistoryItem *findCopy(PeerId peer, MsgId original) const;
 
 	void putBack(const Record &record, Fn<void()> done);
@@ -1332,6 +1333,7 @@ private:
 	bool _indexDirty = false;
 	bool _indexUnread = false; // As Chat::unread, then all of them are.
 	std::vector<QString> _laterRead; // Removed when all of it is saved.
+	bool _laterUnread = false; // Some of these files couldn't be read.
 	base::Timer _saveTimer;
 	base::Timer _cleanupTimer;
 	base::Timer _readTimer;
@@ -1766,6 +1768,7 @@ void State::readLater() {
 			return true;
 		});
 		if (result == ArchiveFiles::Result::Unread) {
+			_laterUnread = true;
 			continue; // Its name isn't used again, so the next start reads it.
 		} else if (result == ArchiveFiles::Result::Good) {
 			_laterRead.push_back(name);
@@ -2771,16 +2774,14 @@ void State::dropStored(Record &record) {
 
 // One file may be kept for several messages, its bytes go with the last.
 void State::release(const std::vector<Stored> &entries) {
+	if (_indexUnread || _laterUnread) {
+		return;
+	}
+	const auto load = [&](PeerId peer, Chat &chat) {
+		this->load(peer, chat);
+	};
 	for (const auto &entry : entries) {
-		const auto used = ranges::any_of(_chats, [&](const auto &chat) {
-			return ranges::any_of(chat.second.records, [&](const auto &r) {
-				return ranges::contains(
-					r.second.stored,
-					entry.key,
-					&Stored::key);
-			});
-		});
-		if (!used && !hasUnread()) {
+		if (MayRemoveMedia(_chats, load, entry.key)) {
 			media().remove(entry.key);
 		}
 	}
@@ -2849,7 +2850,9 @@ std::vector<ChatUsage> State::usage() {
 	return result;
 }
 
-void State::clearUsage(PeerId peer, const std::vector<UsageKind> &kinds) {
+bool State::clearUsage(PeerId peer, const std::vector<UsageKind> &kinds) {
+	readAgain();
+	auto result = !_indexUnread;
 	const auto text = ranges::contains(kinds, UsageKind::Text);
 	auto peers = std::vector<PeerId>();
 	for (const auto &[id, chat] : _chats) {
@@ -2863,6 +2866,7 @@ void State::clearUsage(PeerId peer, const std::vector<UsageKind> &kinds) {
 	for (const auto id : peers) {
 		auto &chat = this->chat(id);
 		if (chat.unread) {
+			result = false;
 			continue;
 		}
 		auto forgotten = std::vector<MsgId>();
@@ -2904,6 +2908,7 @@ void State::clearUsage(PeerId peer, const std::vector<UsageKind> &kinds) {
 			forget(id, msgId);
 		}
 	}
+	return result;
 }
 
 void State::replaceCopy(PeerId peer, const Record &record) {
@@ -2928,11 +2933,12 @@ std::vector<const Record*> State::deletedIn(PeerId peer) {
 	return result;
 }
 
-void State::clearDeleted(PeerId peer) {
-	auto forgotten = std::vector<MsgId>();
+bool State::clearDeleted(PeerId peer) {
+	readAgain();
 	if (chat(peer).unread) {
-		return;
+		return false;
 	}
+	auto forgotten = std::vector<MsgId>();
 	for (const auto &[id, record] : chat(peer).records) {
 		if (record.deleted) {
 			forgotten.push_back(id);
@@ -2941,6 +2947,7 @@ void State::clearDeleted(PeerId peer) {
 	for (const auto id : forgotten) {
 		forget(peer, id);
 	}
+	return true;
 }
 
 const Copy *State::copy(not_null<const HistoryItem*> item) const {
@@ -3316,8 +3323,9 @@ void AddChatActions(
 				show->show(Ui::MakeConfirmBox({
 					.text = Value(Phrase::ClearDeletedSure),
 					.confirmed = [=](Fn<void()> close) {
-						if (const auto state = Lookup(session)) {
-							state->clearDeleted(peerId);
+						const auto state = Lookup(session);
+						if (state && !state->clearDeleted(peerId)) {
+							show->showToast(Text(Phrase::SavedUnread));
 						}
 						close();
 					},
@@ -3334,13 +3342,12 @@ std::vector<ChatUsage> CollectUsage(not_null<Main::Session*> session) {
 	return state ? state->usage() : std::vector<ChatUsage>();
 }
 
-void ClearUsage(
+bool ClearUsage(
 		not_null<Main::Session*> session,
 		PeerId peer,
 		const std::vector<UsageKind> &kinds) {
-	if (const auto state = Lookup(session)) {
-		state->clearUsage(peer, kinds);
-	}
+	const auto state = Lookup(session);
+	return !state || state->clearUsage(peer, kinds);
 }
 
 namespace {
@@ -3465,11 +3472,13 @@ void ShowDeleted(
 		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
 		box->addLeftButton(Value(Phrase::ClearDeleted), [=] {
 			const auto weakBox = QPointer<Ui::GenericBox>(box.get());
-			box->uiShow()->show(Ui::MakeConfirmBox({
+			const auto show = box->uiShow();
+			show->show(Ui::MakeConfirmBox({
 				.text = Value(Phrase::ClearDeletedSure),
 				.confirmed = [=](Fn<void()> close) {
-					if (const auto state = Lookup(session)) {
-						state->clearDeleted(peerId);
+					const auto state = Lookup(session);
+					if (state && !state->clearDeleted(peerId)) {
+						show->showToast(Text(Phrase::SavedUnread));
 					}
 					close();
 					if (weakBox) {

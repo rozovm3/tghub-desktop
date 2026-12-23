@@ -80,6 +80,7 @@ enum class Phrase {
 	DeletedMessages,
 	ClearDeleted,
 	ClearDeletedSure,
+	SavedUnread,
 	NoDeleted,
 	VersionReceived,
 	CurrentVersion,

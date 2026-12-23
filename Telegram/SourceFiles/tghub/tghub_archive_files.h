@@ -68,4 +68,27 @@ private:
 
 };
 
+// Whether no message has this media any more. Every chat is loaded for that:
+// what one that can't be read has isn't known, so then the answer is no.
+template <typename Chats, typename Load, typename Key>
+[[nodiscard]] bool MayRemoveMedia(
+		Chats &chats,
+		const Load &load,
+		const Key &key) {
+	auto result = true;
+	for (auto &[peer, chat] : chats) {
+		if (!chat.loaded) {
+			load(peer, chat);
+		}
+		result = result && !chat.unread;
+	}
+	return result && ranges::none_of(chats, [&](const auto &chat) {
+		return ranges::any_of(chat.second.records, [&](const auto &record) {
+			return ranges::any_of(record.second.stored, [&](const auto &e) {
+				return (e.key == key);
+			});
+		});
+	});
+}
+
 } // namespace TGHub::MessageHistory

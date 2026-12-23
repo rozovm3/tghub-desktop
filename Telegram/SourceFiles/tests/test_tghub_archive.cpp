@@ -397,6 +397,62 @@ template <auto Check>
 	return QString();
 }
 
+struct FakeStored {
+	int key = 0;
+};
+
+struct FakeRecord {
+	std::vector<FakeStored> stored;
+};
+
+struct FakeChat {
+	bool loaded = false;
+	bool unread = false;
+	base::flat_map<int, FakeRecord> records;
+};
+
+// One file kept for messages of several chats.
+[[nodiscard]] QString SharedMedia() {
+	const auto with = [](std::vector<FakeStored> stored) {
+		auto result = base::flat_map<int, FakeRecord>();
+		result.emplace(1, FakeRecord());
+		result.emplace(2, FakeRecord{ std::move(stored) });
+		return result;
+	};
+	auto chats = base::flat_map<int, FakeChat>();
+	chats.emplace(1, FakeChat{ .loaded = true, .records = with({ { 5 } }) });
+	chats.emplace(2, FakeChat());
+	chats.emplace(3, FakeChat());
+	auto loads = std::vector<int>();
+	auto locked = true;
+	const auto load = [&](int peer, FakeChat &chat) {
+		loads.push_back(peer);
+		chat.loaded = true;
+		if (peer == 2) {
+			chat.records = with({ { 6 }, { 7 } });
+		} else {
+			chat.unread = locked;
+		}
+	};
+	// The third can't be read, so nothing goes.
+	CHECK_THAT(!MayRemoveMedia(chats, load, 5));
+	CHECK_THAT(!MayRemoveMedia(chats, load, 7));
+	CHECK_THAT(!MayRemoveMedia(chats, load, 8));
+	CHECK_THAT(loads == std::vector<int>{ 2, 3 });
+
+	locked = false;
+	chats[2] = chats[3] = FakeChat();
+	loads.clear();
+	CHECK_THAT(!MayRemoveMedia(chats, load, 7)); // Of a chat not loaded yet.
+	CHECK_THAT(loads == std::vector<int>{ 2, 3 });
+	CHECK_THAT(!MayRemoveMedia(chats, load, 5));
+	CHECK_THAT(MayRemoveMedia(chats, load, 8));
+	chats[2].records[2].stored.pop_back();
+	CHECK_THAT(MayRemoveMedia(chats, load, 7));
+	CHECK_THAT(!MayRemoveMedia(chats, load, 6));
+	return QString();
+}
+
 } // namespace
 } // namespace TGHub::MessageHistory
 
@@ -411,6 +467,7 @@ int main() {
 		{ "a bad record, can't be put aside", Both<BadAndLocked> },
 		{ "a newer version", Both<Newer> },
 		{ "names", Names },
+		{ "media of several chats", SharedMedia },
 	});
 	Storage::details::Finish();
 	return result;

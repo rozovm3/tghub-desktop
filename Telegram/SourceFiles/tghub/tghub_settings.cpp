@@ -923,10 +923,13 @@ void ConfirmClearUsage(
 		return;
 	}
 	const auto session = &controller->session();
-	controller->show(Ui::MakeConfirmBox({
+	const auto show = controller->uiShow();
+	show->show(Ui::MakeConfirmBox({
 		.text = Value(Phrase::ClearSelectedSure),
 		.confirmed = [=](Fn<void()> close) {
-			MessageHistory::ClearUsage(session, peer, kinds);
+			if (!MessageHistory::ClearUsage(session, peer, kinds)) {
+				show->showToast(Text(Phrase::SavedUnread));
+			}
 			close();
 			done();
 		},

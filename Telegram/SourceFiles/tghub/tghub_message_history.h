@@ -199,8 +199,9 @@ void AddChatActions(
 	not_null<Main::Session*> session);
 
 // Removes these kinds from one chat, or from all if peer is empty. Media
-// leaves a placeholder, Text removes the saved messages themselves.
-void ClearUsage(
+// leaves a placeholder, Text removes the saved messages themselves. False if
+// some of it can't be read now and stays.
+bool ClearUsage(
 	not_null<Main::Session*> session,
 	PeerId peer,
 	const std::vector<UsageKind> &kinds);

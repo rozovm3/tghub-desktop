@@ -283,6 +283,10 @@ QString Text(Phrase phrase) {
 		return pick(
 			"Удалить все сохранённые удалённые сообщения этого чата? На сервер ничего не уйдёт.",
 			"Remove all saved deleted messages of this chat? Nothing is sent to the server.");
+	case Phrase::SavedUnread:
+		return pick(
+			"Сохранённые сообщения сейчас не читаются, попробуйте позже",
+			"Saved messages can't be read right now. Try again later");
 	case Phrase::NoDeleted:
 		return pick(
 			"В этом чате нет сохранённых удалённых сообщений.",
