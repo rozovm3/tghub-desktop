@@ -49,6 +49,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "poll/poll_link_thumbnail.h"
 #include "poll/poll_media_upload.h"
+#include "tghub/tghub_interface.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
@@ -960,7 +961,7 @@ QString Poll::Footer::linkButtonText() const {
 	return (_owner->showVotes() || votedPublic)
 		? tr::lng_polls_view_votes(
 			tr::now,
-			lt_count,
+			TGHub::Interface::WholeCountTag(),
 			_owner->_totalVotes)
 		: tr::lng_polls_submit_votes(tr::now);
 }
@@ -1204,14 +1205,14 @@ void Poll::Footer::updateTotalVotes() {
 			? tr::lng_polls_answers_count
 			: tr::lng_polls_votes_count)(
 				tr::now,
-				lt_count_short,
+				TGHub::Interface::ShortCountTag(),
 				_owner->_totalVotes);
 	_totalVotesLabel.setText(st::msgDateTextStyle, string);
 	_adminVotesLabel.setMarkedText(
 		st::semiboldTextStyle,
 		tr::lng_polls_admin_votes(
 			tr::now,
-			lt_count,
+			TGHub::Interface::WholeCountTag(),
 			_owner->_totalVotes,
 			lt_arrow,
 			Ui::Text::IconEmoji(&st::textMoreIconEmoji),
@@ -2263,6 +2264,15 @@ QSize Poll::countOptimalSize() {
 	return { maxWidth, minHeight };
 }
 
+bool Poll::tghubPreviewVotes() const {
+	return TGHub::Interface::Has(TGHub::Interface::Option::PollResults)
+		&& canVote()
+		&& !(_flags & PollData::Flag::HideResultsUntilClose)
+		&& ranges::any_of(_poll->answers, [](const PollAnswer &answer) {
+			return answer.votes > 0;
+		});
+}
+
 bool Poll::showVotes() const {
 	if (_adminShowResults || (_parent->context() == Context::MediaEditor)) {
 		return true;
@@ -2433,15 +2443,16 @@ int Poll::Options::countAnswerContentWidth(int innerWidth) const {
 int Poll::Options::countVotesExtraHeight(
 		const Answer &answer,
 		int textWidth) const {
+	const auto preview = _owner->tghubPreviewVotes();
 	if (answer.votesCountString.isEmpty()
-		&& answer.recentVoters.empty()) {
+		&& (preview || answer.recentVoters.empty())) {
 		return 0;
 	}
 	const auto lineWidths = answer.text.countLineWidths(textWidth);
 	if (lineWidths.empty()) {
 		return 0;
 	}
-	const auto voterCount = int(answer.recentVoters.size());
+	const auto voterCount = preview ? 0 : int(answer.recentVoters.size());
 	const auto &ust = st::historyPollAnswerUserpics;
 	const auto userpicsWidth = voterCount
 		? (ust.size + (voterCount - 1) * (ust.size - ust.shift))
@@ -2472,10 +2483,12 @@ auto Poll::Options::countAnswerGeometry(
 	const auto textHeight = answer.text.countHeight(textWidth);
 	const auto multiline = (textHeight
 		> st::historyPollPercentFont->height);
-	const auto votesExtra = _owner->showVotes()
+	const auto preview = _owner->tghubPreviewVotes();
+	const auto showFilling = _owner->showVotes() || preview;
+	const auto votesExtra = showFilling
 		? countVotesExtraHeight(answer, textWidth)
 		: 0;
-	const auto fillingWithChoice = (_owner->showVotes()
+	const auto fillingWithChoice = (showFilling
 		&& (media || multiline || votesExtra))
 		? (std::max(textHeight, st::historyPollPercentFont->height)
 			+ votesExtra
@@ -2498,14 +2511,14 @@ auto Poll::Options::countAnswerGeometry(
 		+ std::max(st::historyPollPercentFont->height, fillingContent)
 		+ st::historyPollFillingTop;
 	const auto choice = st::historyPollChoiceRight.height();
-	const auto fillingBottom = (answer.chosen || answer.correct)
+	const auto fillingBottom = (!preview && (answer.chosen || answer.correct))
 		? (fillingTop - (choice - thickness) / 2 + choice)
 		: (fillingTop + thickness);
 	return {
 		.height = height,
 		.textTop = textTop,
 		.mediaTop = mediaTop,
-		.fillingOverflow = _owner->showVotes()
+		.fillingOverflow = showFilling
 			? std::max(0, fillingBottom - height)
 			: 0,
 	};
@@ -3395,6 +3408,20 @@ void Poll::Options::updateAnswerVotesFromOriginal(
 		answer.votesCountString = Lang::FormatCountDecimal(answer.votes);
 		answer.votesCountWidth = st::normalFont->width(
 			answer.votesCountString);
+	} else if (_owner->tghubPreviewVotes()) {
+		const auto count = answer.votes
+			? Lang::FormatCountDecimal(answer.votes)
+			: QString();
+		const auto percents = showPercent
+			? (QString::number(percent) + '%')
+			: QString();
+		answer.votesCountString = percents
+			+ ((percents.isEmpty() || count.isEmpty())
+				? QString()
+				: u" \u00B7 "_q)
+			+ count;
+		answer.votesCountWidth = st::normalFont->width(
+			answer.votesCountString);
 	} else {
 		answer.votesCountString.clear();
 		answer.votesCountWidth = 0;
@@ -3799,11 +3826,12 @@ void Poll::Options::paintAnswer(
 		p.setOpacity(1.);
 	}
 
+	const auto preview = _owner->tghubPreviewVotes();
 	const auto paintVotesCount = [&](float64 opacity = 1.) {
 		if (answer.votesCountString.isEmpty()) {
 			return;
 		}
-		if (!answer.recentVoters.empty()) {
+		if (!preview && !answer.recentVoters.empty()) {
 			if (NeedRegenerateUserpics(
 					answer.recentVotersImage,
 					answer.recentVoters)) {
@@ -3818,7 +3846,8 @@ void Poll::Options::paintAnswer(
 				}
 			}
 		}
-		const auto userpicsWidth = answer.recentVotersImage.isNull()
+		const auto userpicsWidth = (preview
+			|| answer.recentVotersImage.isNull())
 			? 0
 			: (answer.recentVotersImage.width()
 				/ style::DevicePixelRatio());
@@ -3855,7 +3884,23 @@ void Poll::Options::paintAnswer(
 		}
 	};
 
-	if (animation) {
+	if (preview) {
+		// TGHub: "Results before voting", never marks the right answer.
+		paintRadio(p, answer, left, top, textPadding, context);
+		paintVotesCount();
+		paintFilling(
+			p,
+			false,
+			false,
+			answer.filling,
+			left,
+			top,
+			textPadding,
+			width,
+			barContentWidth,
+			fillingContentHeight,
+			context);
+	} else if (animation) {
 		const auto opacity = animation->opacity.current();
 		if (opacity < 1.) {
 			p.setOpacity(1. - opacity);
@@ -4266,12 +4311,13 @@ void Poll::Options::saveStateInAnimation() const {
 		return;
 	}
 	const auto show = _owner->showVotes();
+	const auto preview = _owner->tghubPreviewVotes();
 	_answersAnimation = std::make_unique<AnswersAnimation>();
 	_answersAnimation->data.reserve(_answers.size());
 	const auto convert = [&](const Answer &answer) {
 		auto result = AnswerAnimation();
 		result.percent = show ? float64(answer.votesPercent) : 0.;
-		result.filling = show ? answer.filling : 0.;
+		result.filling = (show || preview) ? answer.filling : 0.;
 		result.opacity = show ? 1. : 0.;
 		result.chosen = answer.chosen;
 		result.correct = answer.correct;

@@ -101,6 +101,7 @@ private:
 	[[nodiscard]] bool voteRestricted() const;
 	void showVoteRestrictionToast() const;
 	[[nodiscard]] bool canVote() const;
+	[[nodiscard]] bool tghubPreviewVotes() const;
 	[[nodiscard]] bool canSendVotes() const;
 	[[nodiscard]] bool isAuthorNotVoted() const;
 	void updateTexts();
