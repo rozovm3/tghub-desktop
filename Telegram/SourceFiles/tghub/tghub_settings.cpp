@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_notifications_common.h"
 #include "tghub/tghub_app_icon.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_interface_settings.h"
 #include "tghub/tghub_lang.h"
 #include "tghub/tghub_message_history.h"
 #include "tghub/tghub_saving.h"
@@ -1139,6 +1140,55 @@ rpl::producer<QString> GhostModeSection::title() {
 	return Value(Phrase::GhostMode);
 }
 
+// Settings > TGHub > Appearance.
+class AppearanceSection final : public Settings::Section<AppearanceSection> {
+public:
+	AppearanceSection(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller);
+
+	[[nodiscard]] rpl::producer<QString> title() override;
+
+};
+
+AppearanceSection::AppearanceSection(
+	QWidget *parent,
+	not_null<Window::SessionController*> controller)
+: Settings::Section<AppearanceSection>(parent, controller) {
+	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
+	Interface::SetupAppearance(content, controller);
+	SetupAppIcon(content);
+	Ui::ResizeFitChild(this, content);
+}
+
+rpl::producer<QString> AppearanceSection::title() {
+	return Value(Phrase::Appearance);
+}
+
+// Settings > TGHub > Behavior.
+class BehaviorSection final : public Settings::Section<BehaviorSection> {
+public:
+	BehaviorSection(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller);
+
+	[[nodiscard]] rpl::producer<QString> title() override;
+
+};
+
+BehaviorSection::BehaviorSection(
+	QWidget *parent,
+	not_null<Window::SessionController*> controller)
+: Settings::Section<BehaviorSection>(parent, controller) {
+	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
+	Interface::SetupBehavior(content, controller);
+	Ui::ResizeFitChild(this, content);
+}
+
+rpl::producer<QString> BehaviorSection::title() {
+	return Value(Phrase::Behavior);
+}
+
 // Settings > TGHub: every TGHub setting, as in AyuGram.
 class TGHubSection final : public Settings::Section<TGHubSection> {
 public:
@@ -1184,9 +1234,27 @@ TGHubSection::TGHubSection(
 		showOther(MessageSavingSection::Id());
 	});
 	Ui::AddSkip(content);
-	Ui::AddDivider(content);
+	Ui::AddDividerText(content, Value(Phrase::AccountSettingsAbout));
 
-	SetupAppIcon(content);
+	Ui::AddSkip(content);
+	Settings::AddButtonWithIcon(
+		content,
+		Value(Phrase::Appearance),
+		st::settingsButton,
+		{ &st::menuIconPalette }
+	)->setClickedCallback([=] {
+		showOther(AppearanceSection::Id());
+	});
+	Settings::AddButtonWithIcon(
+		content,
+		Value(Phrase::Behavior),
+		st::settingsButton,
+		{ &st::menuIconManage }
+	)->setClickedCallback([=] {
+		showOther(BehaviorSection::Id());
+	});
+	Ui::AddSkip(content);
+	Ui::AddDividerText(content, Value(Phrase::AppSettingsAbout));
 	Ui::AddSkip(content);
 	Ui::AddDividerText(content, rpl::single(SyncCoreStatus()));
 

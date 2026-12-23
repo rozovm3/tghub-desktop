@@ -2072,6 +2072,12 @@ LanguageId Settings::translateTo() const {
 	return EffectiveTranslateTo(_translateToRaw.current());
 }
 
+rpl::producer<LanguageId> Settings::tghubChosenTranslateTo() const {
+	return _translateToRaw.value() | rpl::map([](int raw) {
+		return LanguageId{ QLocale::Language(raw) };
+	});
+}
+
 rpl::producer<LanguageId> Settings::translateToValue() const {
 	return _translateToRaw.value(
 	) | rpl::map(EffectiveTranslateTo) | rpl::distinct_until_changed();

@@ -900,6 +900,8 @@ public:
 	void setTranslateTo(LanguageId id);
 	[[nodiscard]] LanguageId translateTo() const;
 	[[nodiscard]] rpl::producer<LanguageId> translateToValue() const;
+	// TGHub: without a value the language of the app is used.
+	[[nodiscard]] rpl::producer<LanguageId> tghubChosenTranslateTo() const;
 	void setSkipTranslationLanguages(std::vector<LanguageId> languages);
 	[[nodiscard]] std::vector<LanguageId> skipTranslationLanguages() const;
 	[[nodiscard]] auto skipTranslationLanguagesValue() const
