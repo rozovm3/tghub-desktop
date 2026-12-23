@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "lang/lang_tag.h"
 #include "main/main_session.h"
+#include "tghub/tghub_interface.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/effects/animations.h"
@@ -415,7 +416,7 @@ Row::Row(
 			? channel->membersCount()
 			: 0;
 		auto members = Ui::Text::IconEmoji(&st::requestMembersIcon)
-			.append(Lang::FormatCountToShort(count).string);
+			.append(TGHub::Interface::FormatCount(count));
 		_members.setMarkedText(
 			st::requestMembersStyle,
 			members,

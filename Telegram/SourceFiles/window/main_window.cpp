@@ -278,7 +278,7 @@ QIcon CreateIcon(Main::Session *session, bool returnNullIfDefault) {
 }
 
 QImage GenerateCounterLayer(CounterLayerArgs &&args) {
-	const auto text = FormatUnreadCounterShort(args.count.value());
+	const auto text = FormatUnreadCounterShort(args.count.value(), true);
 	const auto textSize = text.size();
 
 	struct Dimensions {

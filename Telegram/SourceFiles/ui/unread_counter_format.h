@@ -12,4 +12,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 	bool hasMentionOrReaction,
 	bool narrow = false);
 
-[[nodiscard]] QString FormatUnreadCounterShort(int unreadCounter);
+[[nodiscard]] QString FormatUnreadCounterShort(
+	int unreadCounter,
+	bool icon = false); // TGHub: the icons stay short.

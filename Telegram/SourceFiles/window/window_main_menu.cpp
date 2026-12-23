@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
 #include "support/support_templates.h"
+#include "tghub/tghub_interface.h"
 #include "tghub/tghub_menus.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/button_context_menu.h"
@@ -256,7 +257,7 @@ QString MainMenu::ToggleAccountsButton::computeUnreadBadge() const {
 	return state.allMuted
 		? QString()
 		: (state.count > 0)
-		? Lang::FormatCountToShort(state.count).string
+		? TGHub::Interface::FormatCount(state.count)
 		: QString();
 }
 

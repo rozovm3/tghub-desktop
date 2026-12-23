@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/call_delayed.h"
 #include "lang/lang_keys.h"
+#include "tghub/tghub_interface.h"
 #include "ui/chat/group_call_userpics.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/image/image_prepare.h"
@@ -257,7 +258,7 @@ struct CloseBadgeCache {
 	};
 	return tr::lng_context_seen_reacted(
 		tr::now,
-		lt_count_short,
+		TGHub::Interface::ShortCountTag(),
 		reacted,
 		projection
 	).text;
@@ -266,7 +267,7 @@ struct CloseBadgeCache {
 [[nodiscard]] QString FormatReactionsCountString(int count) {
 	return tr::lng_context_seen_reactions_count(
 		tr::now,
-		lt_count_short,
+		TGHub::Interface::ShortCountTag(),
 		count);
 }
 
@@ -382,7 +383,7 @@ void Action::resolveMinWidth() {
 			? FormatReactedString(_content.fullReactionsCount, 999)
 			: tr::lng_context_seen_reacted(
 				tr::now,
-				lt_count_short,
+				TGHub::Interface::ShortCountTag(),
 				_content.fullReactionsCount))
 		: QString();
 	const auto maxReactionsCount = (_content.fullReactionsCount
@@ -537,19 +538,19 @@ void Action::refreshText() {
 					? FormatReactionsCountString(_content.fullReactionsCount)
 					: tr::lng_context_seen_reacted(
 						tr::now,
-						lt_count_short,
+						TGHub::Interface::ShortCountTag(),
 						count))
 				: tr::lng_context_seen_reacted_none(tr::now))
 			: (_content.type == WhoReadType::Watched)
 			? (count
-				? tr::lng_context_seen_watched(tr::now, lt_count, count)
+				? tr::lng_context_seen_watched(tr::now, TGHub::Interface::WholeCountTag(), count)
 				: tr::lng_context_seen_watched_none(tr::now))
 			: (_content.type == WhoReadType::Listened)
 			? (count
-				? tr::lng_context_seen_listened(tr::now, lt_count, count)
+				? tr::lng_context_seen_listened(tr::now, TGHub::Interface::WholeCountTag(), count)
 				: tr::lng_context_seen_listened_none(tr::now))
 			: (count
-				? tr::lng_context_seen_text(tr::now, lt_count, count)
+				? tr::lng_context_seen_text(tr::now, TGHub::Interface::WholeCountTag(), count)
 				: tr::lng_context_seen_text_none(tr::now))) },
 		MenuTextOptions);
 }

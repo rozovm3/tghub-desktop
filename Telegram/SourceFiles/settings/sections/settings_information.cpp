@@ -43,6 +43,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_main.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common_session.h"
+#include "tghub/tghub_interface.h"
+#include "tghub/tghub_interface_data.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/button_context_menu.h"
 #include "ui/controls/userpic_button.h"
@@ -1552,7 +1554,7 @@ not_null<Ui::RpWidget*> CreateUnread(
 			state->widget.hide();
 			return;
 		}
-		state->string = Lang::FormatCountToShort(state->count).string;
+		state->string = TGHub::Interface::FormatCount(state->count);
 		state->widget.resize(Ui::CountUnreadBadgeSize(state->string, state->st));
 		if (state->widget.isHidden()) {
 			state->widget.show();

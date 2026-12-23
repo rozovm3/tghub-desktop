@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/unread_counter_format.h"
+#include "tghub/tghub_interface.h"
 
 QString FormatUnreadCounter(
 		int unreadCounter,
@@ -15,7 +16,7 @@ QString FormatUnreadCounter(
 		return QString();
 	}
 	if (!narrow) {
-		return QString::number(unreadCounter);
+		return TGHub::Interface::FormatWholeCount(unreadCounter);
 	}
 	if (hasMentionOrReaction && (unreadCounter > 999)) {
 		return u"99+"_q;
@@ -26,7 +27,12 @@ QString FormatUnreadCounter(
 	return QString::number(unreadCounter);
 }
 
-QString FormatUnreadCounterShort(int unreadCounter) {
+QString FormatUnreadCounterShort(int unreadCounter, bool icon) {
+	if (!icon
+		&& TGHub::Interface::Has(
+			TGHub::Interface::Option::ExactNumbers)) {
+		return TGHub::Interface::FormatWholeCount(unreadCounter);
+	}
 	return (unreadCounter < 1'000)
 		? QString::number(unreadCounter)
 		: (unreadCounter < 1'000'000)

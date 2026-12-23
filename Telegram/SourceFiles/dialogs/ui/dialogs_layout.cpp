@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "storage/localstorage.h"
 #include "support/support_helper.h"
+#include "tghub/tghub_interface.h"
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
 #include "ui/empty_userpic.h"
@@ -1491,7 +1492,7 @@ void PaintCollapsedRow(
 		st.muted = true;
 		PaintUnreadBadge(
 			p,
-			QString::number(unread),
+			TGHub::Interface::FormatWholeCount(unread),
 			unreadRight,
 			unreadTop,
 			st);

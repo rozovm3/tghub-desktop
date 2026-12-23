@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_helpers.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tghub/tghub_interface.h"
 #include "tghub/tghub_message_history.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/message_bubble.h"
@@ -73,7 +74,7 @@ namespace {
 
 [[nodiscard]] QString FormatEditedDate(QDateTime sent, QDateTime edited) {
 	const auto today = QDateTime::currentDateTime().date();
-	const auto time = QLocale().toString(edited.time(), QLocale::ShortFormat);
+	const auto time = TGHub::Interface::FormatTime(edited.time());
 	if (sent.date() == today && edited.date() == today) {
 		return tr::lng_edited_at(tr::now, lt_time, time);
 	}
@@ -158,6 +159,7 @@ bool BottomInfo::isWide() const {
 		|| !_data.author.isEmpty()
 		|| !_views.isEmpty()
 		|| !_replies.isEmpty()
+		|| !_forwards.isEmpty()
 		|| _effect
 		|| _data.tonStake;
 }
@@ -184,10 +186,15 @@ TextState BottomInfo::textState(
 			- st::historyViewsSpace
 			- st::historyViewsWidth
 			- viewsWidth;
+		const auto forwardsWidth = _forwards.isEmpty()
+			? 0
+			: (st::historyViewsSpace
+				+ st::historyViewsWidth
+				+ _forwards.maxWidth());
 		const auto inViews = QRect(
-			right,
+			right - forwardsWidth,
 			0,
-			withTicksWidth + st::historyViewsWidth,
+			withTicksWidth + st::historyViewsWidth + forwardsWidth,
 			st::msgDateFont->height
 		).contains(position);
 		if (inViews) {
@@ -373,6 +380,31 @@ void BottomInfo::paint(
 			firstLineBottom + st::historyViewsTop,
 			outer(right, icon));
 	}
+	if (!_forwards.isEmpty()) {
+		const auto forwardsWidth = _forwards.maxWidth();
+		right -= st::historyViewsSpace + forwardsWidth;
+		_forwards.draw(
+			p,
+			{
+				.position = style::rtlpoint(
+					right,
+					position.y(),
+					outerWidth - forwardsWidth),
+				.availableWidth = forwardsWidth,
+				.palette = context.textPalette,
+				.paused = context.paused,
+			});
+
+		const auto &icon = inverted
+			? st->tghubForwardsInvertedIcon()
+			: stm->tghubForwardsIcon;
+		right -= st::historyViewsWidth;
+		icon.paint(
+			p,
+			right,
+			firstLineBottom + st::tghubForwardsTop,
+			outer(right, icon));
+	}
 	if (!_replies.isEmpty()) {
 		const auto repliesWidth = _replies.maxWidth();
 		right -= st::historyViewsSpace + repliesWidth;
@@ -510,6 +542,7 @@ void BottomInfo::layout() {
 	layoutDateText();
 	layoutViewsText();
 	layoutRepliesText();
+	layoutForwardsText();
 	layoutEffectText();
 	initDimensions();
 }
@@ -539,7 +572,9 @@ void BottomInfo::layoutDateText() {
 		: edited + ((_data.flags
 			& (Data::Flag::ForwardedDate | Data::Flag::FullDate))
 		? Ui::FormatDateTimeSavedFrom(_data.date)
-		: QLocale().toString(_data.date.time(), QLocale::ShortFormat));
+		: _data.tghubFutureDate
+		? QLocale().toString(_data.date.time(), QLocale::ShortFormat)
+		: TGHub::Interface::FormatTime(_data.date.time()));
 	const auto afterAuthor = prefix + date;
 	const auto afterAuthorWidth = st::msgDateFont->width(afterAuthor);
 	const auto authorWidth = st::msgDateFont->width(author);
@@ -592,7 +627,7 @@ void BottomInfo::layoutViewsText() {
 	}
 	_views.setText(
 		st::msgDateTextStyle,
-		Lang::FormatCountToShort(std::max(*_data.views, 1)).string,
+		TGHub::Interface::FormatCount(std::max(*_data.views, 1)),
 		Ui::NameTextOptions());
 }
 
@@ -607,7 +642,22 @@ void BottomInfo::layoutRepliesText() {
 	}
 	_replies.setText(
 		st::msgDateTextStyle,
-		Lang::FormatCountToShort(*_data.replies).string,
+		TGHub::Interface::FormatCount(*_data.replies),
+		Ui::NameTextOptions());
+}
+
+void BottomInfo::layoutForwardsText() {
+	if (!_data.forwardsCount
+		|| !TGHub::Interface::Has(TGHub::Interface::Option::ForwardsCount)
+		|| (_data.flags & Data::Flag::Sponsored)
+		|| (_data.flags & Data::Flag::Sending)
+		|| (_data.flags & Data::Flag::Shortcut)) {
+		_forwards.clear();
+		return;
+	}
+	_forwards.setText(
+		st::msgDateTextStyle,
+		TGHub::Interface::FormatCount(*_data.forwardsCount),
 		Ui::NameTextOptions());
 }
 
@@ -636,6 +686,11 @@ QSize BottomInfo::countOptimalSize() {
 	if (!_replies.isEmpty()) {
 		width += st::historyViewsSpace
 			+ _replies.maxWidth()
+			+ st::historyViewsWidth;
+	}
+	if (!_forwards.isEmpty()) {
+		width += st::historyViewsSpace
+			+ _forwards.maxWidth()
 			+ st::historyViewsWidth;
 	}
 	if (_data.flags & Data::Flag::Pinned) {
@@ -699,6 +754,7 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 	auto result = BottomInfo::Data();
 	result.date = message->dateTime();
 	result.effectId = item->effectId();
+	result.tghubFutureDate = item->isScheduled();
 	if (message->hasOutLayout()) {
 		result.flags |= Flag::OutLayout;
 	}

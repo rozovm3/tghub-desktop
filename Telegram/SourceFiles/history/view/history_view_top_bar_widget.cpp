@@ -46,6 +46,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_media_prepare.h"
 #include "storage/storage_shared_media.h"
 #include "support/support_helper.h"
+#include "tghub/tghub_interface.h"
 #include "ui/boxes/report_box_graphics.h" // Ui::ReportReason
 #include "ui/controls/button_context_menu.h"
 #include "ui/controls/userpic_button.h"
@@ -1852,7 +1853,9 @@ void TopBarWidget::refreshUnreadBadge() {
 
 	_unreadBadge->setVisible(!rootChatsListBar());
 	_unreadBadge->setAttribute(Qt::WA_TransparentForMouseEvents);
-	_controller->session().data().unreadBadgeChanges(
+	rpl::merge(
+		_controller->session().data().unreadBadgeChanges(),
+		TGHub::Interface::Changes() | rpl::to_empty
 	) | rpl::on_next([=] {
 		updateUnreadBadge();
 	}, _unreadBadge->lifetime());

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/widgets/chat_filters_tabs_slider.h"
 
+#include "tghub/tghub_interface.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/widgets/side_bar_button.h"
 
@@ -51,7 +52,29 @@ ChatsFiltersTabs::ChatsFiltersTabs(
 		}
 		update();
 	}, lifetime());
+	// TGHub: exact numbers.
+	TGHub::Interface::Changes(
+	) | rpl::filter([](TGHub::Interface::Option option) {
+		return option == TGHub::Interface::Option::ExactNumbers;
+	}) | rpl::on_next([=] {
+		for (auto &[index, unread] : _unreadCounts) {
+			unread.cache = cacheUnreadCount(unread.count, unread.muted);
+		}
+		updateSectionsContentWidths();
+		fitWidthToSections();
+		update();
+	}, lifetime());
 	Ui::DiscreteSlider::setSelectOnPress(false);
+}
+
+int ChatsFiltersTabs::tghubBadgeWidth(int count) const {
+	if (count > 999
+		&& TGHub::Interface::Has(TGHub::Interface::Option::ExactNumbers)) {
+		return Ui::CountUnreadBadgeSize(
+			TGHub::Interface::FormatWholeCount(count),
+			_unreadSt).width();
+	}
+	return _cachedBadgeWidths[(count < 10) ? 0 : (count < 100) ? 1 : 2];
 }
 
 bool ChatsFiltersTabs::setSectionsAndCheckChanged(
@@ -121,9 +144,7 @@ int ChatsFiltersTabs::badgeExtraWidth(int index) const {
 	if (it == _unreadCounts.end()) {
 		return 0;
 	}
-	const auto count = int(it->second.count);
-	const auto widthIndex = (count < 10) ? 0 : (count < 100) ? 1 : 2;
-	return _cachedBadgeWidths[widthIndex] + _unreadSkip;
+	return tghubBadgeWidth(int(it->second.count)) + _unreadSkip;
 }
 
 void ChatsFiltersTabs::updateSectionsContentWidths() {
@@ -212,15 +233,18 @@ void ChatsFiltersTabs::setLockedFrom(int index) {
 }
 
 QImage ChatsFiltersTabs::cacheUnreadCount(int count, bool muted) const {
-	const auto widthIndex = (count < 10) ? 0 : (count < 100) ? 1 : 2;
 	auto image = QImage(
-		QSize(_cachedBadgeWidths[widthIndex], _cachedBadgeHeight)
+		QSize(tghubBadgeWidth(count), _cachedBadgeHeight)
 			* style::DevicePixelRatio(),
 		QImage::Format_ARGB32_Premultiplied);
 	image.setDevicePixelRatio(style::DevicePixelRatio());
 	image.fill(Qt::transparent);
+	const auto exact = TGHub::Interface::Has(
+		TGHub::Interface::Option::ExactNumbers);
 	const auto string = (count > 999)
-		? _unreadMaxString
+		? (exact
+			? TGHub::Interface::FormatWholeCount(count)
+			: _unreadMaxString)
 		: QString::number(count);
 	{
 		auto p = QPainter(&image);

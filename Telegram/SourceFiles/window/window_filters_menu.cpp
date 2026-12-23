@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_mark_as_read.h"
 #include "settings/sections/settings_folders.h"
 #include "storage/storage_media_prepare.h"
+#include "tghub/tghub_interface.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/slide_wrap.h"
@@ -631,10 +632,12 @@ base::unique_qptr<Ui::SideBarButton> FiltersMenu::prepareButton(
 		}
 		rpl::combine(
 			Data::UnreadStateValue(&_session->session(), id),
-			Data::IncludeMutedCounterFoldersValue()
+			Data::IncludeMutedCounterFoldersValue(),
+			TGHub::Interface::Value(TGHub::Interface::Option::ExactNumbers)
 		) | rpl::on_next([=](
 				const Dialogs::UnreadState &state,
-				bool includeMuted) {
+				bool includeMuted,
+				bool exact) {
 			const auto chats = state.chats;
 			const auto chatsMuted = state.chatsMuted;
 			const auto muted = (chatsMuted + state.marksMuted);
@@ -643,7 +646,9 @@ base::unique_qptr<Ui::SideBarButton> FiltersMenu::prepareButton(
 			const auto string = !count
 				? QString()
 				: (count > 999)
-				? "99+"
+				? (exact
+					? TGHub::Interface::FormatWholeCount(count)
+					: u"99+"_q)
 				: QString::number(count);
 			raw->setBadge(string, includeMuted && (count == muted));
 			if (!locked) {

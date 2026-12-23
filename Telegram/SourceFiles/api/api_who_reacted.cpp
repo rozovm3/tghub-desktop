@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
+#include "tghub/tghub_interface.h"
 #include "ui/controls/who_reacted_context_action.h"
 
 #include "styles/style_chat_helpers.h"
@@ -711,19 +712,19 @@ QString FormatReadDate(TimeId date, const QDateTime &now) {
 		return tr::lng_mediaview_today(
 			tr::now,
 			lt_time,
-			QLocale().toString(parsed.time(), QLocale::ShortFormat));
+			TGHub::Interface::FormatTime(parsed.time()));
 	} else if (readDate.addDays(1) == nowDate) {
 		return tr::lng_mediaview_yesterday(
 			tr::now,
 			lt_time,
-			QLocale().toString(parsed.time(), QLocale::ShortFormat));
+			TGHub::Interface::FormatTime(parsed.time()));
 	}
 	return tr::lng_mediaview_date_time(
 		tr::now,
 		lt_date,
 		langDayOfMonthShort(readDate),
 		lt_time,
-		QLocale().toString(parsed.time(), QLocale::ShortFormat));
+		TGHub::Interface::FormatTime(parsed.time()));
 }
 
 bool WhoReadExists(not_null<HistoryItem*> item) {

@@ -31,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "media/stories/media_stories_controller.h"
+#include "tghub/tghub_interface.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/emoji_fly_animation.h"
 #include "ui/effects/path_shift_gradient.h"
@@ -321,7 +322,7 @@ void ReactionView::updateReactionsCount(int count) {
 	}
 	_data.count = count;
 	const auto countShort = count
-		? Lang::FormatCountToShort(count).string
+		? TGHub::Interface::FormatCount(count)
 		: QString();
 	if (_countShort == countShort) {
 		return;

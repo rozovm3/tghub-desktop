@@ -85,7 +85,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_timecode_action.h"
 #include "settings/sections/settings_premium.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_interface.h"
 #include "tghub/tghub_message_history.h"
+#include "tghub/tghub_message_menu.h"
 #include "tgw/tgw_log_box.h"
 #include "tgw/tgw_selection.h"
 #include "ui/boxes/confirm_box.h"
@@ -2306,7 +2308,7 @@ void FillPollOptionPage(
 	if (const auto addedBy = a->addedBy) {
 		menu->addSeparator(&st::expandedMenuSeparator);
 		const auto date = a->addedDate
-			? Ui::FormatDateTime(
+			? TGHub::Interface::FormatDateTime( // TGHub: with seconds.
 				base::unixtime::parse(a->addedDate))
 			: QString();
 		auto action = base::make_unique_q<Ui::WhoReactedEntryAction>(
@@ -2619,7 +2621,7 @@ void AddWhenEditedForwardedAuthorActionHelper(
 						lt_date,
 						langDayOfMonthShort(sent.date()),
 						lt_time,
-						QLocale().toString(sent.time(), QLocale::ShortFormat))));
+						TGHub::Interface::FormatTime(sent.time()))));
 				label->setAttribute(Qt::WA_TransparentForMouseEvents);
 				menu->addAction(std::move(label));
 			} else {

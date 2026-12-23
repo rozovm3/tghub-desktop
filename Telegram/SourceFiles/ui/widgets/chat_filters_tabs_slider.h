@@ -81,6 +81,7 @@ protected:
 
 private:
 	[[nodiscard]] QImage cacheUnreadCount(int count, bool muted) const;
+	[[nodiscard]] int tghubBadgeWidth(int count) const;
 	[[nodiscard]] int calculateLockedFromX() const;
 	[[nodiscard]] auto sectionIcon(int index) const
 	-> const style::internal::Icon*;

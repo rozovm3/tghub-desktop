@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "lang/lang_tag.h"
 #include "main/main_session.h"
+#include "tghub/tghub_interface.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/reaction_fly_animation.h"
 #include "ui/effects/ripple_animation.h"
@@ -281,7 +282,7 @@ void InlineList::setButtonCount(Button &button, int count) {
 		button.text = QString();
 		button.textWidth = 0;
 	} else {
-		button.text = Lang::FormatCountToShort(count).string;
+		button.text = TGHub::Interface::FormatCount(count);
 		button.textWidth = st::semiboldFont->width(button.text);
 	}
 }
@@ -1003,7 +1004,12 @@ ReactionCount ReactionCountOfLink(
 		return {};
 	}
 	const auto formatted = Lang::FormatCountToShort(i->count);
-	return { .count = i->count, .shortened = formatted.shortened };
+	const auto exact = TGHub::Interface::Has( // TGHub: exact numbers.
+		TGHub::Interface::Option::ExactNumbers);
+	return {
+		.count = i->count,
+		.shortened = formatted.shortened && !exact,
+	};
 }
 
 } // namespace HistoryView::Reactions

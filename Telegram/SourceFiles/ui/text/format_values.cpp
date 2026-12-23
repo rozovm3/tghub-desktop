@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "countries/countries_instance.h"
 #include "lang/lang_keys.h"
+#include "tghub/tghub_interface.h"
 
 #include <QtCore/QLocale>
 #include <locale>
@@ -104,9 +105,7 @@ QString FormatDateTime(QDateTime date) {
 QString FormatDateTimeSavedFrom(QDateTime dateTime) {
 	const auto current = QDate::currentDate();
 	const auto date = dateTime.date();
-	const auto timeStr = QLocale().toString(
-		dateTime.time(),
-		QLocale::ShortFormat);
+	const auto timeStr = TGHub::Interface::FormatTime(dateTime.time());
 
 	if (date == current) {
 		return tr::lng_mediaview_today(tr::now, lt_time, timeStr);

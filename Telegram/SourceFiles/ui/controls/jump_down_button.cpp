@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/controls/jump_down_button.h"
 
+#include "tghub/tghub_interface.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/unread_badge_paint.h"
 
@@ -47,14 +48,17 @@ void JumpDownButton::paintEvent(QPaintEvent *e) {
 		? _st.iconAboveOver
 		: _st.iconAbove).paint(p, _st.iconPosition, width());
 	if (_unreadCount > 0) {
-		auto unreadString = QString::number(_unreadCount);
+		// TGHub: exact numbers.
+		const auto exact = TGHub::Interface::Has(
+			TGHub::Interface::Option::ExactNumbers);
+		auto unreadString = TGHub::Interface::FormatWholeCount(_unreadCount);
 
 		Ui::UnreadBadgeStyle st;
 		st.align = style::al_center;
 		st.font = st::historyToDownBadgeFont;
 		st.size = st::historyToDownBadgeSize;
 		st.sizeId = Ui::UnreadBadgeSize::HistoryToDown;
-		Ui::PaintUnreadBadge(p, unreadString, width(), 0, st, 4);
+		Ui::PaintUnreadBadge(p, unreadString, width(), 0, st, exact ? 0 : 4);
 	}
 }
 

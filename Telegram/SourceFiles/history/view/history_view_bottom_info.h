@@ -66,6 +66,7 @@ public:
 		std::optional<int> views;
 		std::optional<int> replies;
 		std::optional<int> forwardsCount;
+		bool tghubFutureDate = false;
 		Flags flags;
 	};
 	BottomInfo(not_null<::Data::Reactions*> reactionsOwner, Data &&data);
@@ -103,6 +104,7 @@ private:
 	void layoutDateText();
 	void layoutViewsText();
 	void layoutRepliesText();
+	void layoutForwardsText();
 	void layoutEffectText();
 
 	[[nodiscard]] int countEffectMaxWidth() const;
@@ -130,6 +132,7 @@ private:
 	Ui::Text::String _authorEditedDate;
 	Ui::Text::String _views;
 	Ui::Text::String _replies;
+	Ui::Text::String _forwards;
 	std::unique_ptr<Effect> _effect;
 	mutable ClickHandlerPtr _replayLink;
 	int _effectMaxWidth = 0;

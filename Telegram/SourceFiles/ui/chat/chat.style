@@ -243,6 +243,7 @@ historyViewsSpace: 8px;
 historyViewsWidth: 20px;
 historyPinWidth: 24px;
 historyViewsTop: -15px;
+tghubForwardsTop: -18px; // TGHub: the number of forwards.
 historyPinTop: -18px;
 historySilentWidth: 12px;
 historySilentTop: -13px;

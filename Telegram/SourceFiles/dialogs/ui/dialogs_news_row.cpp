@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_page.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tghub/tghub_interface.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/effects/spoiler_mess.h"
@@ -1577,7 +1578,7 @@ void NewsRow::prepare(NewsTranslator *translator) {
 	const auto views = expanded ? openItem()->viewsCount() : -1;
 	_viewsText = (views < 0)
 		? QString()
-		: Lang::FormatCountToShort(std::max(views, 1)).string;
+		: TGHub::Interface::FormatCount(std::max(views, 1));
 	_viewsWidth = st::dialogsDateFont->width(_viewsText);
 	_translationText = TranslationLabel(computed, expanded);
 	_translationWidth = _translationText.isEmpty()

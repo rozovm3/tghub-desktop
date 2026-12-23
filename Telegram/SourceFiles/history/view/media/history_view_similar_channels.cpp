@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "settings/sections/settings_premium.h"
+#include "tghub/tghub_interface.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/effects/ripple_animation.h"
@@ -591,7 +592,7 @@ QSize SimilarChannels::countOptimalSize() {
 			: channel->membersCount();
 		if (moreCounter || counter > 1) {
 			last.counter = (moreCounter ? u"+"_q : QString())
-				+ Lang::FormatCountToShort(counter).string;
+				+ TGHub::Interface::FormatCount(counter);
 		}
 		x += outer.width() + skip;
 	}

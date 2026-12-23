@@ -15,8 +15,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QLocale>
 
+#include <atomic>
+
 namespace Lang {
 namespace {
+
+std::atomic<QString(*)(int64 number)> TghubCountDecimal = nullptr;
 
 //
 // http://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html
@@ -946,7 +950,15 @@ ShortenedCount FormatCountToShort(int64 number, bool onlyK) {
 	return result;
 }
 
+// TGHub: exact numbers are separated as in the language of the app.
+void SetTghubCountDecimal(QString(*format)(int64 number)) {
+	TghubCountDecimal = format;
+}
+
 QString FormatCountDecimal(int64 number) {
+	if (const auto format = TghubCountDecimal.load()) {
+		return format(number);
+	}
 	return QLocale().toString(number);
 }
 
