@@ -467,6 +467,7 @@ public:
 	void setForwardsCount(int count);
 	void setReplies(HistoryMessageRepliesData &&data, bool notify = true);
 	void clearReplies();
+	void tghubRefreshRepliesText(); // TGHub: "Exact numbers" changed.
 	void changeRepliesCount(int delta, PeerId replier);
 	void setReplyFields(
 		MsgId replyTo,

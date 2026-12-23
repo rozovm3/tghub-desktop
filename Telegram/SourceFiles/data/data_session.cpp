@@ -2395,6 +2395,20 @@ rpl::producer<not_null<const HistoryItem*>> Session::itemViewRefreshRequest() co
 	return _itemViewRefreshRequest.events();
 }
 
+void Session::tghubRefreshViews() {
+	auto items = std::vector<not_null<HistoryItem*>>();
+	items.reserve(_views.size());
+	for (const auto &[item, views] : _views) {
+		if (!views.empty()) {
+			items.push_back(views.front()->data());
+		}
+	}
+	for (const auto &item : items) {
+		item->tghubRefreshRepliesText();
+		requestItemViewRefresh(item);
+	}
+}
+
 void Session::notifyItemDataChange(not_null<HistoryItem*> item) {
 	_itemDataChanges.fire_copy(item);
 }

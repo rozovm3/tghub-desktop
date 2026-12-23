@@ -703,6 +703,9 @@ PRIVATE
     ui/effects/upload_progress_overlay.h
     ui/search_field_controller.cpp
     ui/search_field_controller.h
+    tghub/tghub_interface.cpp
+    tghub/tghub_interface.h
+
     ui/text/format_song_name.cpp
     ui/text/format_song_name.h
     ui/text/format_values.cpp

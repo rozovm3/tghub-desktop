@@ -78,6 +78,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "spellcheck/spellcheck_highlight_syntax.h"
 #include "storage/file_upload.h"
 #include "storage/storage_shared_media.h"
+#include "tghub/tghub_interface.h"
 #include "tghub/tghub_message_history.h"
 #include "tgw/tgw_media.h"
 #include "ui/text/format_values.h"
@@ -4420,13 +4421,13 @@ bool HistoryItem::updateRepliesText(not_null<HistoryMessageViews*> views) {
 	views->replies.text = (views->replies.count > 0)
 		? tr::lng_comments_open_count(
 			tr::now,
-			lt_count_short,
+			TGHub::Interface::ShortCountTag(), // TGHub: exact numbers.
 			views->replies.count)
 		: tr::lng_comments_open_none(tr::now);
 	views->replies.textWidth = st::semiboldFont->width(
 		views->replies.text);
 	views->repliesSmall.text = (views->replies.count > 0)
-		? Lang::FormatCountToShort(views->replies.count).string
+		? TGHub::Interface::FormatCount(views->replies.count)
 		: QString();
 	const auto hadText = (views->repliesSmall.textWidth > 0);
 	views->repliesSmall.textWidth = (views->replies.count > 0)
@@ -4434,6 +4435,12 @@ bool HistoryItem::updateRepliesText(not_null<HistoryMessageViews*> views) {
 		: 0;
 	const auto hasText = (views->repliesSmall.textWidth > 0);
 	return (hasText != hadText);
+}
+
+void HistoryItem::tghubRefreshRepliesText() {
+	if (const auto views = Get<HistoryMessageViews>()) {
+		updateRepliesText(views);
+	}
 }
 
 void HistoryItem::refreshRepliesText(

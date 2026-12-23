@@ -77,6 +77,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/clip/media_clip_reader.h" // For Media::Clip::Finish().
 #include "media/media_video_encode.h"
 #include "media/system_media_controls_manager.h"
+#include "tghub/tghub_interface_data.h"
 #include "window/notifications_manager.h"
 #include "window/themes/window_theme.h"
 #include "ui/widgets/tooltip.h"
@@ -318,6 +319,7 @@ void Application::run() {
 	_notifications = std::make_unique<Window::Notifications::System>();
 
 	startLocalStorage();
+	TGHub::Interface::Start();
 
 	style::SetCustomFont(settings().customFontFamily());
 	style::internal::StartFonts();
