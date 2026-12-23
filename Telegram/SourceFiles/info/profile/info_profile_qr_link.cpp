@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "mtproto/sender.h"
+#include "tghub/tghub_interface_data.h"
 
 #include <QtCore/QDateTime>
 
@@ -112,7 +113,10 @@ void OwnQrLinkState::start() {
 		_username = username.text;
 		refresh();
 	}, _lifetime);
-	PhoneValue(_self) | rpl::on_next([=](const TextWithEntities &phone) {
+	TGHub::Interface::OwnPhoneValue(
+		_self,
+		PhoneValue(_self)
+	) | rpl::on_next([=](const TextWithEntities &phone) {
 		_phoneLabel = phone.text;
 		refresh();
 	}, _lifetime);

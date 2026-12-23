@@ -79,6 +79,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_mute.h"
 #include "settings/settings_common.h"
 #include "support/support_helper.h"
+#include "tghub/tghub_interface_data.h"
+#include "tghub/tghub_lang.h"
 #include "ui/boxes/peer_qr_box.h"
 #include "ui/boxes/report_box_graphics.h"
 #include "ui/controls/userpic_button.h"
@@ -1692,7 +1694,12 @@ BlockPart DetailsFiller::makeInfo() {
 
 		const auto phoneLine = addInfoOneLine(
 			tr::lng_info_mobile_label(),
-			PhoneWithSpoilerValue(user, PhoneOrHiddenValue(user)),
+			PhoneWithSpoilerValue(
+				user,
+				TGHub::Interface::OwnPhoneRowValue(
+					user,
+					PhoneOrHiddenValue(user),
+					true)),
 			tr::lng_profile_copy_phone(tr::now),
 			st::infoProfileLabeledPadding,
 			st::popupMenuWithIcons);
@@ -1906,6 +1913,32 @@ BlockPart DetailsFiller::makeInfo() {
 			setupAboutContextMenu(about.text, AboutWithAdvancedValue(_peer));
 			SetupAboutPeerIdDrag(about.text, _peer);
 		}
+	}
+	{
+		// TGHub: "Show ID and DC".
+		const auto idLine = addInfoOneLine(
+			TGHub::Value(TGHub::Phrase::PeerId),
+			TGHub::Interface::PeerIdValue(_peer) | rpl::map([](
+					TextWithEntities text) {
+				return text.text.isEmpty()
+					? text
+					: tr::link(text, u"internal:tghub_peer_id"_q);
+			}),
+			QString());
+		const auto peer = _peer;
+		const auto copy = [=, show = _controller->uiShow()] {
+			TextUtilities::SetClipboardText({
+				TGHub::Interface::FormatPeerId(peer),
+			});
+			show->showToast(TGHub::Text(TGHub::Phrase::PeerIdCopied));
+		};
+		idLine.text->overrideLinkClickHandler(copy);
+		idLine.text->setContextMenuHook([=](
+				Ui::FlatLabel::ContextMenuRequest request) {
+			request.menu->addAction(
+				TGHub::Text(TGHub::Phrase::CopyPeerId),
+				copy);
+		});
 	}
 	raw->toggleOn(tracker.atLeastOneShownValue());
 	raw->finishAnimating();

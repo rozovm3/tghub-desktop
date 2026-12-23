@@ -62,6 +62,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_power_saving.h"
 #include "settings/settings_scale_preview.h"
 #include "storage/localstorage.h"
+#include "tghub/tghub_interface.h"
+#include "tghub/tghub_interface_data.h"
 #include "tghub/tghub_settings.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/peer_qr_box.h"
@@ -260,8 +262,9 @@ void Cover::initViewers() {
 		refreshNameGeometry(width());
 	}, lifetime());
 
-	Info::Profile::PhoneValue(
-		_user
+	TGHub::Interface::OwnPhoneValue(
+		_user,
+		Info::Profile::PhoneValue(_user)
 	) | rpl::on_next([=](const TextWithEntities &value) {
 		_phoneText = value.text;
 		updatePhoneText();
@@ -322,7 +325,8 @@ void Cover::refreshNameGeometry(int newWidth) {
 }
 
 void Cover::updatePhoneText() {
-	if (_user->session().settings().phoneNumberHidden()) {
+	if (_user->session().settings().phoneNumberHidden()
+		&& !TGHub::Interface::Has(TGHub::Interface::Option::HidePhone)) {
 		_phone->setMarkedText(
 			Ui::Text::Wrapped({ _phoneText }, EntityType::Spoiler));
 	} else {
@@ -884,7 +888,8 @@ void SetupValidatePhoneNumberSuggestion(
 		tr::lng_settings_suggestion_phone_number_title(
 			lt_phone,
 			rpl::single(
-				Ui::FormatPhone(controller->session().user()->phone()))),
+				TGHub::Interface::OwnPhoneHint(
+					controller->session().user()->phone()))),
 		QMargins(
 			st::boxRowPadding.left()
 				- st::defaultSubsectionTitlePadding.left(),

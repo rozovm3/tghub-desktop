@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
+#include "tghub/tghub_interface.h"
 
 namespace Data {
 namespace {
@@ -36,12 +37,15 @@ int OnlinePhraseChangeInSeconds(LastseenStatus status, TimeId now) {
 	} else if (status.isHidden()) {
 		return std::numeric_limits<int>::max();
 	}
+	// TGHub: the exact time changes only at midnight.
+	const auto relative = TGHub::Interface::Has(
+		TGHub::Interface::Option::RelativeOnline);
 	const auto minutes = (now - till) / 60;
-	if (minutes < 60) {
+	if (relative && minutes < 60) {
 		return (minutes + 1) * 60 - (now - till);
 	}
 	const auto hours = (now - till) / 3600;
-	if (hours < 12) {
+	if (relative && hours < 12) {
 		return (hours + 1) * 3600 - (now - till);
 	}
 	const auto nowFull = base::unixtime::parse(now);
@@ -489,28 +493,36 @@ QString OnlineText(Data::LastseenStatus status, TimeId now) {
 	}
 	const auto till = status.onlineTill();
 	Assert(till > 0);
+	// TGHub: "Relative last seen", the same rule everywhere.
+	const auto relative = TGHub::Interface::Has(
+		TGHub::Interface::Option::RelativeOnline);
 	const auto minutes = (now - till) / 60;
-	if (!minutes) {
+	if (relative && !minutes) {
 		return tr::lng_status_lastseen_now(tr::now);
-	} else if (minutes < 60) {
+	} else if (relative && minutes < 60) {
 		return tr::lng_status_lastseen_minutes(tr::now, lt_count, minutes);
 	}
 	const auto hours = (now - till) / 3600;
-	if (hours < 12) {
+	if (relative && hours < 12) {
 		return tr::lng_status_lastseen_hours(tr::now, lt_count, hours);
 	}
 	const auto onlineFull = base::unixtime::parse(till);
 	const auto nowFull = base::unixtime::parse(now);
-	const auto locale = QLocale();
+	const auto time = TGHub::Interface::FormatTime(onlineFull.time());
 	if (onlineFull.date() == nowFull.date()) {
-		const auto onlineTime = locale.toString(onlineFull.time(), QLocale::ShortFormat);
-		return tr::lng_status_lastseen_today(tr::now, lt_time, onlineTime);
+		return tr::lng_status_lastseen_today(tr::now, lt_time, time);
 	} else if (onlineFull.date().addDays(1) == nowFull.date()) {
-		const auto onlineTime = locale.toString(onlineFull.time(), QLocale::ShortFormat);
-		return tr::lng_status_lastseen_yesterday(tr::now, lt_time, onlineTime);
+		return tr::lng_status_lastseen_yesterday(tr::now, lt_time, time);
 	}
-	const auto date = locale.toString(onlineFull.date(), QLocale::ShortFormat);
-	return tr::lng_status_lastseen_date(tr::now, lt_date, date);
+	const auto date = QLocale().toString(
+		onlineFull.date(),
+		QLocale::ShortFormat);
+	return tr::lng_status_lastseen_date_time(
+		tr::now,
+		lt_date,
+		date,
+		lt_time,
+		time);
 }
 
 QString OnlineText(not_null<UserData*> user, TimeId now) {
@@ -521,25 +533,7 @@ QString OnlineText(not_null<UserData*> user, TimeId now) {
 }
 
 QString OnlineTextFull(not_null<UserData*> user, TimeId now) {
-	if (const auto special = OnlineTextSpecial(user)) {
-		return *special;
-	} else if (const auto common = OnlineTextCommon(user->lastseen(), now)) {
-		return *common;
-	}
-	const auto till = user->lastseen().onlineTill();
-	const auto onlineFull = base::unixtime::parse(till);
-	const auto nowFull = base::unixtime::parse(now);
-	const auto locale = QLocale();
-	if (onlineFull.date() == nowFull.date()) {
-		const auto onlineTime = locale.toString(onlineFull.time(), QLocale::ShortFormat);
-		return tr::lng_status_lastseen_today(tr::now, lt_time, onlineTime);
-	} else if (onlineFull.date().addDays(1) == nowFull.date()) {
-		const auto onlineTime = locale.toString(onlineFull.time(), QLocale::ShortFormat);
-		return tr::lng_status_lastseen_yesterday(tr::now, lt_time, onlineTime);
-	}
-	const auto date = locale.toString(onlineFull.date(), QLocale::ShortFormat);
-	const auto time = locale.toString(onlineFull.time(), QLocale::ShortFormat);
-	return tr::lng_status_lastseen_date_time(tr::now, lt_date, date, lt_time, time);
+	return OnlineText(user, now); // TGHub: the same rule everywhere.
 }
 
 bool OnlineTextActive(not_null<UserData*> user, TimeId now) {

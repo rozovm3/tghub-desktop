@@ -33,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "ui/text/format_values.h" // Ui::FormatPhone
+#include "tghub/tghub_interface.h"
 #include "ui/text/text_utilities.h"
 
 namespace Info {
@@ -171,7 +172,8 @@ rpl::producer<TextWithEntities> PhoneWithSpoilerValue(
 		std::move(phone),
 		user->session().settings().phoneNumberHiddenValue()
 	) | rpl::map([](const TextWithEntities &phone, bool hidden) {
-		return hidden
+		return (hidden
+			&& !TGHub::Interface::Has(TGHub::Interface::Option::HidePhone))
 			? Ui::Text::Wrapped(phone, EntityType::Spoiler)
 			: phone;
 	});

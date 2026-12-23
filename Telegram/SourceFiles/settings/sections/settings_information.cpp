@@ -616,7 +616,10 @@ void SetupRows(
 		tr::lng_settings_phone_label(),
 		Info::Profile::PhoneWithSpoilerValue(
 			self,
-			Info::Profile::PhoneValue(self)),
+			TGHub::Interface::OwnPhoneRowValue(
+				self,
+				Info::Profile::PhoneValue(self),
+				false)),
 		tr::lng_profile_copy_phone(tr::now),
 		showChangePhone,
 		{ &st::menuIconPhone },
