@@ -44,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/serialize_document.h"
 #include "storage/storage_account.h"
 #include "tghub/tghub_exceptions.h"
+#include "tghub/tghub_interface.h"
 #include "tghub/tghub_lang.h"
 #include "tghub/tghub_saving.h"
 #include "ui/boxes/confirm_box.h"
@@ -2947,7 +2948,9 @@ void AddMessageActions(
 	const auto id = item->fullId();
 	const auto session = &item->history()->session();
 	const auto record = state->record(item);
-	if (record && !record->versions.empty()) {
+	if (record
+		&& !record->versions.empty()
+		&& Interface::Has(Interface::Option::MenuEditHistory)) {
 		menu->addAction(Text(Phrase::EditHistory), [=] {
 			if (const auto item = session->data().message(id)) {
 				ShowVersions(show, item);

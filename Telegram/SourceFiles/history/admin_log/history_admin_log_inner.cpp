@@ -61,6 +61,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tgw/tgw_log_box.h"
 #include "tgw/tgw_selection.h"
 #include "tgw/tgw_touch.h"
+#include "tghub/tghub_message_menu.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
@@ -2296,9 +2297,11 @@ void InnerWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				_menu->addAction(tr::lng_context_save_image(tr::now), base::fn_delayed(st::defaultDropdownMenu.menu.ripple.hideDuration, this, [=] {
 					savePhotoToFile(lnkPhoto);
 				}), &st::menuIconSaveImage);
-				_menu->addAction(tr::lng_context_copy_image(tr::now), [=] {
-					copyContextImage(lnkPhoto);
-				}, &st::menuIconCopy);
+				if (TGHub::MessageMenu::ShowsCopyPhoto(nullptr)) {
+					_menu->addAction(tr::lng_context_copy_image(tr::now), [=] {
+						copyContextImage(lnkPhoto);
+					}, &st::menuIconCopy);
+				}
 			}
 			if (lnkPhoto->hasAttachedStickers()) {
 				const auto controller = _controller;

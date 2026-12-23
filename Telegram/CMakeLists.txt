@@ -2960,6 +2960,8 @@ PRIVATE
     tghub/tghub_menus.h
     tghub/tghub_message_history.cpp
     tghub/tghub_message_history.h
+    tghub/tghub_message_menu.cpp
+    tghub/tghub_message_menu.h
     tghub/tghub_saving.cpp
     tghub/tghub_saving.h
     tghub/tghub_settings.cpp

@@ -373,12 +373,14 @@ void AddPhotoActions(
 				&photo->session(),
 				[=] { SavePhotoToFile(photo); }),
 			&st::menuIconSaveImage);
-		menu->addAction(tr::lng_context_copy_image(tr::now), [=] {
-			const auto item = photo->owner().message(contextId);
-			if (item && !list->showCopyMediaRestriction(item)) {
-				CopyImage(photo);
-			}
-		}, &st::menuIconCopy);
+		if (TGHub::MessageMenu::ShowsCopyPhoto(item)) {
+			menu->addAction(tr::lng_context_copy_image(tr::now), [=] {
+				const auto item = photo->owner().message(contextId);
+				if (item && !list->showCopyMediaRestriction(item)) {
+					CopyImage(photo);
+				}
+			}, &st::menuIconCopy);
+		}
 	}
 	if (photo->hasAttachedStickers()) {
 		const auto controller = list->controller();
@@ -1249,6 +1251,7 @@ void AddReportAction(
 		return;
 	} else if (!item
 		|| !item->suggestReport()
+		|| !TGHub::MessageMenu::ShowsReport(item)
 		|| item->history()->peer->isRepliesChat()) {
 		return;
 	}
@@ -1403,10 +1406,30 @@ void AddTopMessageActions(
 				list->delegate()->listMarkReadTill(item);
 			}));
 	}
-	TGHub::MessageHistory::AddMessageActions(
-		menu,
-		request.item,
-		list->controller()->uiShow());
+}
+
+[[nodiscard]] TGHub::MessageMenu::Request TghubMenuRequest(
+		const ContextMenuRequest &request,
+		not_null<ListWidget*> list) {
+	const auto item = request.item;
+	if (!item || !request.selectedItems.empty()) {
+		return {};
+	}
+	const auto context = list->elementContext();
+	const auto comments = (context == Context::Replies) && !item->topic();
+	return {
+		.item = item,
+		.asGroup = (request.pointState != PointState::GroupPart),
+		.canRepeat = (context == Context::History)
+			|| (context == Context::Replies)
+			|| (context == Context::Monoforum)
+			|| (context == Context::SavedSublist),
+		.commentsRootId = (!comments
+			? MsgId()
+			: item->replyToTop()
+			? item->replyToTop()
+			: item->id),
+	};
 }
 
 void AddMessageActions(
@@ -1415,8 +1438,12 @@ void AddMessageActions(
 		not_null<ListWidget*> list) {
 	AddPostLinkAction(menu, request, list);
 	AddForwardAction(menu, request, list);
+	const auto tghubRequest = TghubMenuRequest(request, list);
+	const auto tghubShow = list->controller()->uiShow();
+	TGHub::MessageMenu::AddSaveAction(menu, tghubRequest, tghubShow);
 	AddOfferAction(menu, request, list);
 	AddSendNowAction(menu, request, list);
+	TGHub::MessageMenu::AddOwnActions(menu, tghubRequest, tghubShow);
 	AddDeleteAction(menu, request, list);
 	AddDownloadFilesAction(menu, request, list);
 	AddSaveRichHtmlAction(menu, request, list);

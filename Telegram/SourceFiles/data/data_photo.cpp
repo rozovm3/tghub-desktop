@@ -220,6 +220,17 @@ void PhotoData::clearLocalCache() {
 	}
 }
 
+void PhotoData::tghubClearDownloaded() {
+	clearLocalCache();
+	if (const auto active = activeMediaView()) {
+		active->tghubClear();
+	}
+
+	// Not downloaded again before it is asked for.
+	_images[PhotoSizeIndex(PhotoSize::Large)].flags
+		|= Data::CloudFile::Flag::Cancelled;
+}
+
 float64 PhotoData::progress() const {
 	if (uploading()) {
 		if (uploadingData->size > 0) {

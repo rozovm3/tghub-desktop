@@ -150,6 +150,15 @@ public:
 		bool autoLoading = false);
 	void cancel();
 	void clearLocalCache();
+
+	// TGHub: the "Clear" item of the message menu.
+	void tghubClearDownloaded();
+	[[nodiscard]] QString tghubDownloadedPath() const {
+		return _tghubDownloadedPath;
+	}
+	[[nodiscard]] int32 tghubDcId() const {
+		return _dc;
+	}
 	[[nodiscard]] bool cancelled() const;
 	void resetCancelled();
 	[[nodiscard]] float64 progress() const;
@@ -404,6 +413,7 @@ private:
 	QString _url;
 	QString _filename;
 	QString _mimeString;
+	QString _tghubDownloadedPath;
 	WebFileLocation _urlLocation;
 
 	QByteArray _inlineThumbnailBytes;

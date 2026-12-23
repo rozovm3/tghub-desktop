@@ -77,6 +77,9 @@ public:
 	void checkStickerLarge(not_null<FileLoader*> loader);
 
 	void setBytes(const QByteArray &bytes);
+	void tghubClear() {
+		_bytes = QByteArray();
+	}
 	[[nodiscard]] QByteArray bytes() const;
 	[[nodiscard]] bool loaded(bool check = false) const;
 	[[nodiscard]] float64 progress() const;

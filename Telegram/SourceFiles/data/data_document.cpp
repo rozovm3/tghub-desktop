@@ -1065,6 +1065,7 @@ void DocumentData::finishLoad() {
 		return;
 	}
 	setLocation(Core::FileLocation(_loader->fileName()));
+	_tghubDownloadedPath = _loader->fileName();
 	setGoodThumbnailDataReady();
 	if (const auto media = activeMediaView()) {
 		media->setBytes(_loader->bytes());
@@ -1426,6 +1427,18 @@ void DocumentData::clearLocalCache() {
 			key,
 			size);
 	}
+}
+
+void DocumentData::tghubClearDownloaded() {
+	clearLocalCache();
+	if (const auto active = activeMediaView()) {
+		active->tghubClear();
+	}
+	[[maybe_unused]] const auto &checked = location(true);
+	setLoadedInMediaCache(false);
+
+	// Not downloaded again before it is asked for.
+	_flags |= Flag::DownloadCancelled;
 }
 
 bool DocumentData::cancelled() const {

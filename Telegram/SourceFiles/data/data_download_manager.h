@@ -122,6 +122,8 @@ public:
 	void clearIfFinished();
 	void deleteFiles(const std::vector<GlobalMsgId> &ids);
 	void deleteAll();
+	[[nodiscard]] QStringList tghubPaths(
+		not_null<DocumentData*> document) const;
 	[[nodiscard]] bool loadedHasNonCloudFile() const;
 
 	[[nodiscard]] auto loadingList() const

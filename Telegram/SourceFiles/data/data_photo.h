@@ -59,6 +59,12 @@ public:
 	[[nodiscard]] bool displayLoading() const;
 	void cancel();
 	void clearLocalCache();
+
+	// TGHub: the "Clear" item of the message menu.
+	void tghubClearDownloaded();
+	[[nodiscard]] int32 tghubDcId() const {
+		return _dc;
+	}
 	[[nodiscard]] float64 progress() const;
 	[[nodiscard]] int32 loadOffset() const;
 	[[nodiscard]] bool uploading() const;

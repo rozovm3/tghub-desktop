@@ -47,6 +47,11 @@ public:
 
 	void collectLocalData(not_null<PhotoMedia*> local);
 
+	void tghubClear() {
+		_images = {};
+		_videoBytesSmall = _videoBytesLarge = QByteArray();
+	}
+
 	bool saveToFile(const QString &path);
 	bool setToClipboard();
 

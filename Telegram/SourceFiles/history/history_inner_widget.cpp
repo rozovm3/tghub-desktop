@@ -3079,13 +3079,8 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 	const auto addItemActions = [&](
 			HistoryItem *item,
 			HistoryItem *albumPartItem) {
-		if (item && TGHub::MessageHistory::IsCopy(item)) {
-			TGHub::MessageHistory::AddMessageActions(
-				_menu.get(),
-				item,
-				controller->uiShow());
-			return;
-		} else if (!item
+		if (!item
+			|| TGHub::MessageHistory::IsCopy(item)
 			|| !item->isRegular()
 			|| IsAnchoredEphemeral(item)
 			|| isUponSelected == 2
@@ -3184,10 +3179,6 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			[](not_null<HistoryItem*> item) {
 				item->history()->owner().histories().readInboxTill(item);
 			});
-		TGHub::MessageHistory::AddMessageActions(
-			_menu.get(),
-			item,
-			controller->uiShow());
 	};
 	const auto addPhotoActions = [&](not_null<PhotoData*> photo, HistoryItem *item) {
 		const auto media = photo->activeMediaView();
@@ -3196,9 +3187,11 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			_menu->addAction(tr::lng_context_save_image(tr::now), base::fn_delayed(st::defaultDropdownMenu.menu.ripple.hideDuration, this, [=] {
 				savePhotoToFile(photo);
 			}), &st::menuIconSaveImage);
-			_menu->addAction(tr::lng_context_copy_image(tr::now), [=] {
-				copyContextImage(photo, itemId);
-			}, &st::menuIconCopy);
+			if (TGHub::MessageMenu::ShowsCopyPhoto(item)) {
+				_menu->addAction(tr::lng_context_copy_image(tr::now), [=] {
+					copyContextImage(photo, itemId);
+				}, &st::menuIconCopy);
+			}
 		}
 		if (photo->hasAttachedStickers()) {
 			_menu->addAction(tr::lng_context_attached_stickers(tr::now), [=] {
@@ -3590,11 +3583,23 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 						forwardItem(itemId);
 					}, &st::menuIconForward);
 				}
+				const auto tghubRequest = TGHub::MessageMenu::Request{
+					.item = item,
+					.canRepeat = true,
+				};
+				TGHub::MessageMenu::AddSaveAction(
+					_menu.get(),
+					tghubRequest,
+					controller->uiShow());
 				if (HistoryView::CanAddOfferToMessage(item)) {
 					_menu->addAction(tr::lng_context_add_offer(tr::now), [=] {
 						Api::AddOfferToMessage(_controller->uiShow(), itemId);
 					}, &st::menuIconTagSell);
 				}
+				TGHub::MessageMenu::AddOwnActions(
+					_menu.get(),
+					tghubRequest,
+					controller->uiShow());
 				if (item->canDelete()) {
 					const auto callback = [=] { deleteItem(itemId); };
 					if (item->isUploading()) {
@@ -3614,7 +3619,9 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 							[=] { _menu = nullptr; }));
 					}
 				}
-				if (!blockSender && item->suggestReport()) {
+				if (!blockSender
+					&& item->suggestReport()
+					&& TGHub::MessageMenu::ShowsReport(item)) {
 					_menu->addAction(tr::lng_context_report_msg(tr::now), [=] {
 						reportItem(itemId);
 					}, &st::menuIconReport);
@@ -3658,7 +3665,9 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		const auto canForward = item
 			&& item->allowsForward()
 			&& !IsAnchoredEphemeral(item);
-		const auto canReport = item && item->suggestReport();
+		const auto canReport = item
+			&& item->suggestReport()
+			&& TGHub::MessageMenu::ShowsReport(item);
 		const auto canBlockSender = item && item->history()->peer->isRepliesChat();
 		const auto view = viewByItem(item);
 		const auto actionText = link
@@ -3902,11 +3911,25 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 						forwardAsGroup(itemId);
 					}, &st::menuIconForward);
 				}
+				const auto tghubRequest = TGHub::MessageMenu::Request{
+					.item = item,
+					.part = albumPartItem,
+					.asGroup = true,
+					.canRepeat = true,
+				};
+				TGHub::MessageMenu::AddSaveAction(
+					_menu.get(),
+					tghubRequest,
+					controller->uiShow());
 				if (HistoryView::CanAddOfferToMessage(item)) {
 					_menu->addAction(tr::lng_context_add_offer(tr::now), [=] {
 						Api::AddOfferToMessage(_controller->uiShow(), itemId);
 					}, &st::menuIconTagSell);
 				}
+				TGHub::MessageMenu::AddOwnActions(
+					_menu.get(),
+					tghubRequest,
+					controller->uiShow());
 				if (canDelete) {
 					const auto callback = [=] {
 						deleteAsGroup(itemId);

@@ -589,6 +589,24 @@ void DownloadManager::deleteFiles(const std::vector<GlobalMsgId> &ids) {
 	finishFilesDelete(std::move(descriptor));
 }
 
+QStringList DownloadManager::tghubPaths(
+		not_null<DocumentData*> document) const {
+	auto result = QStringList();
+	const auto i = _sessions.find(&document->session());
+	if (i == end(_sessions)) {
+		return result;
+	}
+	for (const auto &id : i->second.downloaded) {
+		if (id.download.type == DownloadType::Document
+			&& id.download.objectId == document->id
+			&& QFileInfo(id.path).size() == id.size
+			&& id.size > 0) {
+			result.push_back(id.path);
+		}
+	}
+	return result;
+}
+
 void DownloadManager::deleteAll() {
 	auto descriptor = DeleteFilesDescriptor();
 	for (auto &[session, data] : _sessions) {
