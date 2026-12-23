@@ -42,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/mtproto_config.h"
 #include "platform/platform_notifications_manager.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_interface.h"
 #include "window/notifications_manager_default.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
@@ -430,7 +431,10 @@ System::Timing System::countTiming(
 	const bool isOnline = updates.lastWasOnline();
 	const auto otherNotOld = ((cOtherOnline() * 1000LL) + config.onlineCloudTimeout > t * 1000LL);
 	const bool otherLaterThanMe = (cOtherOnline() * 1000LL + (ms - updates.lastSetOnline()) > t * 1000LL);
-	if (!isOnline && otherNotOld && otherLaterThanMe) {
+	if (TGHub::Interface::Has(
+			TGHub::Interface::Option::InstantNotifications)) {
+		// TGHub: "Notifications without delay" keeps only the minimal one.
+	} else if (!isOnline && otherNotOld && otherLaterThanMe) {
 		delay = config.notifyCloudDelay;
 	} else if (cOtherOnline() >= t) {
 		delay = config.notifyDefaultDelay;
