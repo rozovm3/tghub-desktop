@@ -84,6 +84,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tgw/tgw_scroll.h"
 #include "tgw/tgw_selection.h"
 #include "tgw/tgw_touch.h"
+#include "tghub/tghub_interface_data.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/effects/message_sending_animation_controller.h"
@@ -698,6 +699,16 @@ ListWidget::ListWidget(
 			viewHeightAdjusted(data.view);
 		}
 	}, lifetime());
+	// TGHub: the online dots on the userpics.
+	_session->changes().peerUpdates(
+		Data::PeerUpdate::Flag::OnlineStatus
+	) | rpl::filter([=](const Data::PeerUpdate &update) {
+		return _userpics.contains(update.peer)
+			|| _userpicsCache.contains(update.peer);
+	}) | rpl::on_next([=] {
+		update();
+	}, lifetime());
+
 	_session->data().itemViewRefreshRequest(
 	) | rpl::on_next([this](auto item) {
 		if (const auto view = viewForItem(item)) {
@@ -3796,6 +3807,13 @@ void ListWidget::paintUserpics(
 					view->width(),
 					st::msgPhotoSize,
 					context.paused);
+				TGHub::Interface::PaintOnlineDot(
+					p,
+					view,
+					from,
+					st::historyPhotoLeft,
+					userpicTop,
+					st::msgPhotoSize);
 			} else if (const auto info = item->displayHiddenSenderInfo()) {
 				if (info->customUserpic.empty()) {
 					info->emptyUserpic.paintCircle(

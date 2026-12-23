@@ -106,7 +106,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_timecode_action.h"
 #include "payments/payments_reaction_process.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_interface_data.h"
 #include "tghub/tghub_message_history.h"
+#include "tghub/tghub_message_menu.h"
 #include "tgw/tgw_log_box.h"
 #include "tgw/tgw_scroll.h"
 #include "tgw/tgw_selection.h"
@@ -528,6 +530,16 @@ HistoryInner::HistoryInner(
 		(Data::HistoryUpdate::Flag::OutboxRead
 			| Data::HistoryUpdate::Flag::TranslatedTo)
 	) | rpl::on_next([=] {
+		update();
+	}, lifetime());
+
+	// TGHub: the online dots on the userpics.
+	session().changes().peerUpdates(
+		Data::PeerUpdate::Flag::OnlineStatus
+	) | rpl::filter([=](const Data::PeerUpdate &update) {
+		return _userpics.contains(update.peer)
+			|| _userpicsCache.contains(update.peer);
+	}) | rpl::on_next([=] {
 		update();
 	}, lifetime());
 
@@ -1771,6 +1783,13 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 					width(),
 					st::msgPhotoSize,
 					context.paused);
+				TGHub::Interface::PaintOnlineDot(
+					p,
+					view,
+					from,
+					st::historyPhotoLeft,
+					userpicTop,
+					st::msgPhotoSize);
 			} else if (const auto info = item->displayHiddenSenderInfo()) {
 				if (info->customUserpic.empty()) {
 					info->emptyUserpic.paintCircle(

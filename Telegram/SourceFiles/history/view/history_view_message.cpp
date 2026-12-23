@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/markdown/iv_markdown_prepare_links.h"
 #include "iv/iv_instance.h"
 #include "iv/iv_rich_page.h"
+#include "tghub/tghub_interface.h"
 #include "tghub/tghub_message_history.h"
 #include "ui/chat/torn_edge.h"
 #include "ui/effects/reaction_fly_animation.h"
@@ -6101,6 +6102,10 @@ std::optional<QSize> Message::rightActionSize() const {
 }
 
 bool Message::displayFastShare() const {
+	// TGHub: only the Share button, "Go to original" has the same place.
+	if (TGHub::Interface::Has(TGHub::Interface::Option::NoSideShare)) {
+		return false;
+	}
 	const auto item = data();
 	const auto peer = item->history()->peer;
 	if (!item->allowsForward() || IsAnchoredEphemeral(item)) {
@@ -6707,6 +6712,7 @@ Ui::BubbleRounding Message::countMessageRounding() const {
 			&& (rich->article.edgeBlocks().bottom == Block::VisualMedia);
 	};
 	const auto skipTail = smallBottom
+		|| TGHub::Interface::Has(TGHub::Interface::Option::NoTails)
 		|| (media && media->skipBubbleTail())
 		|| (rich && richMediaAtBottom())
 		|| (keyboard != nullptr)
