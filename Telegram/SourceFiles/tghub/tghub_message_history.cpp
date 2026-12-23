@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_encryption.h"
 #include "storage/serialize_document.h"
 #include "storage/storage_account.h"
+#include "tghub/tghub_archive_files.h"
 #include "tghub/tghub_exceptions.h"
 #include "tghub/tghub_interface.h"
 #include "tghub/tghub_lang.h"
@@ -85,6 +86,9 @@ constexpr auto kIndexVersion = quint32(2);
 constexpr auto kChatVersion = quint32(4);
 constexpr auto kRecordSizeHint = 256;
 constexpr auto kSaveDelay = crl::time(1000);
+constexpr auto kSaveRetryDelay = crl::time(10 * 1000);
+constexpr auto kReadRetryFirst = crl::time(10 * 1000);
+constexpr auto kReadRetryLast = crl::time(10 * 60 * 1000);
 constexpr auto kTranslucentOpacity = 0.5;
 constexpr auto kCleanupDelay = crl::time(10 * 1000);
 constexpr auto kCleanupPeriod = crl::time(24 * 60 * 60 * 1000);
@@ -192,6 +196,9 @@ struct Chat {
 	// Known from the loaded chat, kept in the index.
 	std::optional<Saving::Kind> kind;
 	bool loaded = false;
+	// The file is there but can't be read now, "records" are only those that
+	// were saved since. They are joined when it can be.
+	bool unread = false;
 	bool restored = false;
 	base::flat_map<MsgId, Record> records;
 };
@@ -681,6 +688,89 @@ void WriteRecord(QDataStream &stream, const Record &record) {
 	return result;
 }
 
+// Both are of one message: "was" is from the file that couldn't be read when
+// "now" was saved.
+void Unite(Record &now, Record &&was) {
+	if (!now.deleted && was.deleted) {
+		std::swap(now, was);
+	}
+	now.changed = std::max(now.changed, was.changed);
+	for (auto &version : was.versions) {
+		const auto replaced = version.replaced;
+		const auto i = ranges::find(
+			now.versions,
+			replaced,
+			&Version::replaced);
+		if (i != end(now.versions) && i->text == version.text) {
+			continue;
+		}
+		// Files go by this time, so it can't be the same for two of them.
+		while (ranges::contains(
+				now.versions,
+				version.replaced,
+				&Version::replaced)) {
+			++version.replaced;
+		}
+		if (version.replaced != replaced) {
+			for (auto &entry : was.stored) {
+				if (entry.version == replaced) {
+					entry.version = version.replaced;
+				}
+			}
+		}
+		now.versions.push_back(std::move(version));
+	}
+	ranges::stable_sort(now.versions, ranges::less(), &Version::replaced);
+	for (const auto &entry : was.stored) {
+		const auto known = ranges::any_of(now.stored, [&](const Stored &e) {
+			return (e.key == entry.key) && (e.version == entry.version);
+		});
+		if (!known) {
+			now.stored.push_back(entry);
+		}
+	}
+}
+
+void Unite(
+		base::flat_map<MsgId, Record> &now,
+		base::flat_map<MsgId, Record> &&was) {
+	for (auto &[id, record] : was) {
+		const auto i = now.find(id);
+		if (i == end(now)) {
+			now.emplace(id, std::move(record));
+		} else {
+			Unite(i->second, std::move(record));
+		}
+	}
+}
+
+// False if not all of them could be read.
+[[nodiscard]] bool ReadRecords(
+		QDataStream &stream,
+		quint32 version,
+		base::flat_map<MsgId, Record> &to) {
+	auto count = quint32();
+	stream >> count;
+	for (auto i = quint32(); i != count; ++i) {
+		auto record = ReadRecord(stream, version);
+		if (!record) {
+			return false;
+		}
+		const auto id = record->id;
+		to.emplace(id, std::move(*record));
+	}
+	return (stream.status() == QDataStream::Ok);
+}
+
+void WriteRecords(
+		QDataStream &stream,
+		const base::flat_map<MsgId, Record> &records) {
+	stream << quint32(records.size());
+	for (const auto &[id, record] : records) {
+		WriteRecord(stream, record);
+	}
+}
+
 [[nodiscard]] QString Folder(not_null<Main::Account*> account) {
 	return account->local().basePath() + u"tghub/"_q;
 }
@@ -1154,14 +1244,24 @@ public:
 	void readChunk(Storage::Cache::Key key, FnMut<void(QByteArray&&)> done);
 
 private:
-	void readIndex();
-	void writeIndex();
+	bool readIndex(); // False if it is there, but can't be read.
+	bool writeIndex(bool sync);
 	[[nodiscard]] Chat &chat(PeerId peer);
 	void load(PeerId peer, Chat &chat);
+	[[nodiscard]] bool read(
+		PeerId peer,
+		const Chat &chat,
+		base::flat_map<MsgId, Record> &to);
+	[[nodiscard]] bool hasUnread() const;
+	[[nodiscard]] std::vector<PeerId> readUnread();
+	void readAgain();
+	void readLater();
+	void writeLater();
 	void changed(PeerId peer);
 	void noteKind(not_null<PeerData*> peer);
 	[[nodiscard]] Saving::Kind kindOf(PeerId peer, const Chat &chat) const;
 	void save();
+	[[nodiscard]] bool write(bool sync);
 	void cleanup();
 	void forget(PeerId peer, MsgId original);
 
@@ -1218,6 +1318,7 @@ private:
 	const not_null<Main::Session*> _session;
 	const QString _folder;
 	const MTP::AuthKeyPtr _key;
+	ArchiveFiles _archive;
 	rpl::variable<Saving::Settings> _settings;
 	base::flat_map<PeerId, Chat> _chats;
 	base::flat_map<not_null<const HistoryItem*>, Copy> _copies;
@@ -1229,8 +1330,12 @@ private:
 	base::flat_set<std::pair<PeerId, MsgId>> _rowRequests;
 	base::flat_set<PeerId> _dirty;
 	bool _indexDirty = false;
+	bool _indexUnread = false; // As Chat::unread, then all of them are.
+	std::vector<QString> _laterRead; // Removed when all of it is saved.
 	base::Timer _saveTimer;
 	base::Timer _cleanupTimer;
+	base::Timer _readTimer;
+	crl::time _readDelay = kReadRetryFirst;
 	rpl::lifetime _lifetime;
 
 };
@@ -1427,10 +1532,17 @@ State::State(not_null<Main::Session*> session)
 : _session(session)
 , _folder(Folder(&session->account()))
 , _key(session->local().peekLegacyLocalKey())
+, _archive(_folder, _key)
 , _settings(Saving::Value(session))
-, _saveTimer([=] { save(); })
-, _cleanupTimer([=] { cleanup(); }) {
-	readIndex();
+, _saveTimer([=] { readAgain(); save(); })
+, _cleanupTimer([=] { cleanup(); })
+, _readTimer([=] { readAgain(); }) {
+	if (!readIndex()) {
+		LOG(("TGHub Error: Could not read the message history index."));
+		_indexUnread = true;
+		_readTimer.callOnce(_readDelay);
+	}
+	readLater();
 	_session->data().itemRemoved(
 	) | rpl::on_next([=](not_null<const HistoryItem*> item) {
 		_copies.remove(item);
@@ -1439,53 +1551,73 @@ State::State(not_null<Main::Session*> session)
 }
 
 State::~State() {
-	if (_saveTimer.isActive()) {
+	if (hasUnread()) {
+		[[maybe_unused]] const auto last = readUnread();
+	}
+	if (_saveTimer.isActive() || !_dirty.empty()) {
 		save();
 	}
+	writeLater();
 }
 
 const Saving::Settings &State::settings() const {
 	return _settings.current();
 }
 
-void State::readIndex() {
+bool State::readIndex() {
 	if (!_key) {
-		return;
+		return true;
 	}
-	auto file = FileReadDescriptor();
-	if (!ReadEncryptedFile(file, kIndexName, _folder, _key)) {
-		return;
-	}
-	auto version = quint32();
-	auto count = quint32();
-	file.stream >> version >> count;
-	if (!version
-		|| version > kIndexVersion
-		|| file.stream.status() != QDataStream::Ok) {
-		return;
-	}
-	for (auto i = quint32(); i != count; ++i) {
-		auto peer = quint64();
-		auto key = quint64();
-		auto kind = qint32(-1);
-		file.stream >> peer >> key;
-		if (version > 1) {
-			file.stream >> kind;
+	auto chats = std::vector<std::pair<PeerId, Chat>>();
+	const auto result = _archive.read(kIndexName, kIndexVersion, [&](
+			QDataStream &stream,
+			quint32 version) {
+		auto count = quint32();
+		stream >> count;
+		for (auto i = quint32(); i != count; ++i) {
+			auto peer = quint64();
+			auto key = quint64();
+			auto kind = qint32(-1);
+			stream >> peer >> key;
+			if (version > 1) {
+				stream >> kind;
+			}
+			if (stream.status() != QDataStream::Ok) {
+				return false;
+			}
+			auto chat = Chat{ .file = key };
+			if (kind >= 0 && kind <= int(Saving::Kind::Channels)) {
+				chat.kind = Saving::Kind(kind);
+			}
+			chats.emplace_back(DeserializePeerId(peer), std::move(chat));
 		}
-		if (file.stream.status() != QDataStream::Ok) {
-			LOG(("TGHub Error: Could not read the message history index."));
-			return;
-		}
-		auto &chat = _chats[DeserializePeerId(peer)];
-		chat.file = key;
-		if (kind >= 0 && kind <= int(Saving::Kind::Channels)) {
-			chat.kind = Saving::Kind(kind);
-		}
+		return true;
+	});
+	if (result == ArchiveFiles::Result::Unread) {
+		return false;
+	} else if (result == ArchiveFiles::Result::Damaged) {
+		LOG(("TGHub Error: The message history index is damaged."));
+		_indexDirty = true;
+		_saveTimer.callOnce(kSaveDelay);
 	}
+	auto known = base::flat_set<QString>();
+	for (const auto &[peer, read] : chats) {
+		// Some may have been saved since the start, see readUnread().
+		auto &chat = _chats[peer];
+		chat.file = read.file;
+		if (!chat.kind) {
+			chat.kind = read.kind;
+		}
+		known.emplace(ToFilePart(read.file));
+	}
+	if (const auto unknown = _archive.countUnknown(known)) {
+		LOG(("TGHub Error: %1 files of saved messages aren't in the index."
+			).arg(unknown));
+	}
+	return true;
 }
 
-void State::writeIndex() {
-	_indexDirty = false;
+bool State::writeIndex(bool sync) {
 	auto count = quint32();
 	for (const auto &[peer, chat] : _chats) {
 		if (chat.file) {
@@ -1502,8 +1634,8 @@ void State::writeIndex() {
 				<< qint32(chat.kind ? int(*chat.kind) : -1);
 		}
 	}
-	auto file = FileWriteDescriptor(kIndexName, _folder);
-	file.writeEncrypted(data, _key);
+	_indexDirty = !_archive.write(kIndexName, data, sync);
+	return !_indexDirty;
 }
 
 Chat &State::chat(PeerId peer) {
@@ -1514,30 +1646,178 @@ Chat &State::chat(PeerId peer) {
 	return result;
 }
 
+bool State::read(
+		PeerId peer,
+		const Chat &chat,
+		base::flat_map<MsgId, Record> &to) {
+	if (_indexUnread) {
+		return false;
+	} else if (!chat.file || !_key) {
+		return true;
+	}
+	const auto result = _archive.read(ToFilePart(chat.file), kChatVersion, [&](
+			QDataStream &stream,
+			quint32 version) {
+		return ReadRecords(stream, version, to);
+	});
+	if (result == ArchiveFiles::Result::Damaged) {
+		LOG(("TGHub Error: Saved messages of a chat are damaged, %1 are read."
+			).arg(to.size()));
+		changed(peer);
+	}
+	return (result != ArchiveFiles::Result::Unread);
+}
+
 void State::load(PeerId peer, Chat &chat) {
 	chat.loaded = true;
-	if (!chat.file || !_key) {
+	auto records = base::flat_map<MsgId, Record>();
+	if (read(peer, chat, records)) {
+		chat.records = std::move(records);
 		return;
 	}
-	auto file = FileReadDescriptor();
-	if (!ReadEncryptedFile(file, chat.file, _folder, _key)) {
-		LOG(("TGHub Error: Could not read saved messages of a chat."));
-		return;
+	LOG(("TGHub Error: Could not read saved messages of a chat."));
+	chat.unread = true;
+	if (!_readTimer.isActive()) {
+		_readTimer.callOnce(_readDelay);
 	}
-	auto version = quint32();
-	auto count = quint32();
-	file.stream >> version >> count;
-	if (!version || version > kChatVersion) {
-		return;
-	}
-	for (auto i = quint32(); i != count; ++i) {
-		auto record = ReadRecord(file.stream, version);
-		if (!record) {
-			LOG(("TGHub Error: Bad saved message record."));
-			return;
+}
+
+bool State::hasUnread() const {
+	return _indexUnread
+		|| ranges::any_of(_chats, [](const auto &pair) {
+			return pair.second.unread;
+		});
+}
+
+// What couldn't be read before, with what was saved meanwhile.
+std::vector<PeerId> State::readUnread() {
+	auto result = std::vector<PeerId>();
+	if (_indexUnread) {
+		if (!readIndex()) {
+			return result;
 		}
-		const auto id = record->id;
-		chat.records.emplace(id, std::move(*record));
+		_indexUnread = false;
+		_indexDirty = true;
+	}
+	for (auto &[peer, chat] : _chats) {
+		auto was = base::flat_map<MsgId, Record>();
+		if (!chat.unread || !read(peer, chat, was)) {
+			continue;
+		}
+		chat.unread = false;
+		Unite(chat.records, std::move(was));
+		result.push_back(peer);
+	}
+	return result;
+}
+
+void State::readAgain() {
+	if (!hasUnread()) {
+		return;
+	}
+	const auto peers = readUnread();
+	for (const auto peer : peers) {
+		if (const auto history = _session->data().historyLoaded(peer)) {
+			_chats[peer].restored = false;
+			restore(history);
+			refreshRow(history, MsgId());
+		}
+	}
+	if (!_indexUnread && (_indexDirty || !peers.empty())) {
+		_saveTimer.callOnce(kSaveDelay);
+	}
+	if (hasUnread()) {
+		_readTimer.callOnce(_readDelay);
+		_readDelay = std::min(_readDelay * 2, kReadRetryLast);
+	} else {
+		_readDelay = kReadRetryFirst;
+	}
+}
+
+// What was saved by the last run for files it couldn't read.
+void State::readLater() {
+	if (!_key) {
+		return;
+	}
+	for (const auto &name : _archive.listLater()) {
+		auto chats = std::vector<std::pair<PeerId, Chat>>();
+		const auto result = _archive.read(name, kChatVersion, [&](
+				QDataStream &stream,
+				quint32 version) {
+			auto count = quint32();
+			stream >> count;
+			for (auto i = quint32(); i != count; ++i) {
+				auto peer = quint64();
+				auto kind = qint32();
+				stream >> peer >> kind;
+				if (stream.status() != QDataStream::Ok) {
+					return false;
+				}
+				auto chat = Chat();
+				if (kind >= 0 && kind <= int(Saving::Kind::Channels)) {
+					chat.kind = Saving::Kind(kind);
+				}
+				const auto good = ReadRecords(stream, version, chat.records);
+				chats.emplace_back(DeserializePeerId(peer), std::move(chat));
+				if (!good) {
+					return false;
+				}
+			}
+			return true;
+		});
+		if (result == ArchiveFiles::Result::Unread) {
+			continue; // Its name isn't used again, so the next start reads it.
+		} else if (result == ArchiveFiles::Result::Good) {
+			_laterRead.push_back(name);
+		}
+		for (auto &[peer, was] : chats) {
+			auto &chat = this->chat(peer);
+			if (!chat.kind) {
+				chat.kind = was.kind;
+			}
+			Unite(chat.records, std::move(was.records));
+			changed(peer);
+		}
+	}
+}
+
+// Beside the files that can't be read till the end. But nothing is written
+// where a newer version has been.
+void State::writeLater() {
+	if (!_key || _archive.newer(kIndexName)) {
+		return;
+	}
+	auto peers = std::vector<PeerId>();
+	for (const auto &[peer, chat] : _chats) {
+		if (chat.unread
+			&& !chat.records.empty()
+			&& (!chat.file || !_archive.newer(ToFilePart(chat.file)))) {
+			peers.push_back(peer);
+		}
+	}
+	if (peers.empty()) {
+		return;
+	}
+	auto data = EncryptedDescriptor(quint32(kRecordSizeHint));
+	data.stream << kChatVersion << quint32(peers.size());
+	for (const auto peer : peers) {
+		const auto &chat = _chats[peer];
+		data.stream
+			<< quint64(SerializePeerId(peer))
+			<< qint32(chat.kind ? int(*chat.kind) : -1);
+		WriteRecords(data.stream, chat.records);
+	}
+	if (!_archive.write(_archive.nameLater(), data, true)) {
+		LOG(("TGHub Error: Could not write what waits for unread files."));
+		return;
+	}
+	// The new one has what these had, if nothing else waits.
+	if (ranges::all_of(_dirty, [&](PeerId peer) {
+		return ranges::contains(peers, peer);
+	})) {
+		for (const auto &name : base::take(_laterRead)) {
+			_archive.clear(name);
+		}
 	}
 }
 
@@ -1567,18 +1847,37 @@ void State::changed(PeerId peer) {
 
 void State::save() {
 	_saveTimer.cancel();
-	if (!_key) {
-		return;
+	if (!_key || _indexUnread) {
+		return; // What waits is written after readAgain().
 	}
+	// What was taken from another file has to be on the disk before that one
+	// is removed.
+	const auto sync = !_laterRead.empty();
+	if (!write(sync)) {
+		LOG(("TGHub Error: Could not write saved messages."));
+		_saveTimer.callOnce(kSaveRetryDelay);
+	} else if (sync && !hasUnread()) {
+		for (const auto &name : base::take(_laterRead)) {
+			_archive.clear(name);
+		}
+	}
+}
+
+bool State::write(bool sync) {
+	auto result = true;
+	auto left = base::flat_set<PeerId>();
 	for (const auto peer : base::take(_dirty)) {
 		const auto i = _chats.find(peer);
 		if (i == end(_chats)) {
 			continue;
 		}
 		auto &chat = i->second;
-		if (chat.records.empty()) {
+		if (chat.unread) {
+			left.emplace(peer);
+			continue;
+		} else if (chat.records.empty()) {
 			if (chat.file) {
-				ClearKey(base::take(chat.file), _folder);
+				_archive.clear(ToFilePart(base::take(chat.file)));
 				_indexDirty = true;
 			}
 			continue;
@@ -1591,20 +1890,24 @@ void State::save() {
 		// buffer to write to, only the reading side makes such a descriptor.
 		auto data = EncryptedDescriptor(quint32(
 			8 + chat.records.size() * kRecordSizeHint));
-		data.stream << kChatVersion << quint32(chat.records.size());
-		for (const auto &[id, record] : chat.records) {
-			WriteRecord(data.stream, record);
+		data.stream << kChatVersion;
+		WriteRecords(data.stream, chat.records);
+		if (!_archive.write(ToFilePart(chat.file), data, sync)) {
+			left.emplace(peer);
+			result = false;
 		}
-		auto file = FileWriteDescriptor(chat.file, _folder);
-		file.writeEncrypted(data, _key);
 	}
-	if (_indexDirty) {
-		writeIndex();
+	for (const auto peer : left) {
+		_dirty.emplace(peer);
 	}
+	return (!_indexDirty || writeIndex(sync)) && result;
 }
 
 void State::cleanup() {
 	_cleanupTimer.callOnce(kCleanupPeriod);
+	if (_indexUnread) {
+		return;
+	}
 	const auto &settings = this->settings();
 	const auto now = base::unixtime::now();
 	for (auto &[peer, chat] : _chats) {
@@ -1613,6 +1916,9 @@ void State::cleanup() {
 			continue;
 		} else if (!chat.loaded) {
 			load(peer, chat);
+		}
+		if (chat.unread) {
+			continue;
 		}
 		const auto till = now - TimeId(days) * 86400;
 		auto removed = std::vector<MsgId>();
@@ -2474,7 +2780,7 @@ void State::release(const std::vector<Stored> &entries) {
 					&Stored::key);
 			});
 		});
-		if (!used) {
+		if (!used && !hasUnread()) {
 			media().remove(entry.key);
 		}
 	}
@@ -2556,6 +2862,9 @@ void State::clearUsage(PeerId peer, const std::vector<UsageKind> &kinds) {
 	};
 	for (const auto id : peers) {
 		auto &chat = this->chat(id);
+		if (chat.unread) {
+			continue;
+		}
 		auto forgotten = std::vector<MsgId>();
 		for (auto &[msgId, record] : chat.records) {
 			if (text) {
@@ -2621,6 +2930,9 @@ std::vector<const Record*> State::deletedIn(PeerId peer) {
 
 void State::clearDeleted(PeerId peer) {
 	auto forgotten = std::vector<MsgId>();
+	if (chat(peer).unread) {
+		return;
+	}
 	for (const auto &[id, record] : chat(peer).records) {
 		if (record.deleted) {
 			forgotten.push_back(id);

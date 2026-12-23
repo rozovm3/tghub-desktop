@@ -84,6 +84,9 @@ include(cmake/test_iv_editor_table_grid.cmake)
 include(cmake/test_mtproto_aes.cmake)
 include(cmake/test_speech_model_rules.cmake)
 include(cmake/test_text_contracts.cmake)
+if (WIN32)
+    include(cmake/test_tghub_archive.cmake)
+endif()
 include(cmake/test_wallet_card_tint.cmake)
 include(cmake/test_wallet_phrase_shares.cmake)
 
@@ -2946,6 +2949,8 @@ PRIVATE
     stdafx.h
     tghub/tghub_app_icon.cpp
     tghub/tghub_app_icon.h
+    tghub/tghub_archive_files.cpp
+    tghub/tghub_archive_files.h
     tghub/tghub_exceptions.cpp
     tghub/tghub_exceptions.h
     tghub/tghub_ghost.cpp
