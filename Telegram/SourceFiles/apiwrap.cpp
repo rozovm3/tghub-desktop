@@ -2447,6 +2447,9 @@ void ApiWrap::deleteHistory(
 			revoke);
 	}
 	if (!justClear) {
+		if (history && peer->isChannel()) {
+			TGHub::MessageHistory::Left(history); // TGHub Sync.
+		}
 		_session->data().deleteConversationLocally(peer);
 	} else if (history) {
 		history->clear(History::ClearType::ClearHistory);

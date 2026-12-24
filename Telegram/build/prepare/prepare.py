@@ -2077,9 +2077,9 @@ stage('tmarkdown', """
 # flushes a cache whose generated source the CI prune had already deleted.
 # The wallet-engine patch rewrites those sources, so it is a dependency here.
 # TGHub: the TGHub Sync client core (https://github.com/rozovm3/tghub-sync-core, MIT) joins the same archive,
-# pinned to a commit. Its lock file (upstream's plus the core's five packages) lives in our tree, so the
+# pinned to a commit. Its lock file (upstream's plus the core's packages) lives in our tree, so the
 # core's revision and the lock's hash ride in the version as the other revisions do.
-tghubSyncRevision = '39822f34d6608a2a0c634a972b4a7c39953aee40'
+tghubSyncRevision = 'ae4b3e4d4ae37ce22a95740051f590a56611da2f'
 tghubSyncLock = os.path.join(scriptPath, 'tghub', 'tdesktop_rust.Cargo.lock')
 tghubSyncLockHash = hashlib.sha256(open(tghubSyncLock, 'rb').read()).hexdigest()[:12]
 stage('tdesktop_rust', """

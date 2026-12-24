@@ -50,7 +50,7 @@ rpl::producer<TextWithEntities> Text2() {
 		lt_github_link,
 		rpl::single(tr::link(
 			"GitHub",
-			"https://github.com/telegramdesktop/tdesktop")),
+			"https://github.com/rozovm3/tghub-desktop")), // TGHub.
 		tr::marked);
 }
 

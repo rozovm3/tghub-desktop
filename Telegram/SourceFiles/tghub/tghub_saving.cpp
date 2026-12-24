@@ -127,14 +127,18 @@ Kind KindOf(not_null<PeerData*> peer) {
 }
 
 // The general settings, without the exception of the chat.
-[[nodiscard]] bool SavesDeletedByDefault(not_null<PeerData*> peer) {
+[[nodiscard]] bool SavesDeletedByDefault(
+		not_null<PeerData*> peer,
+		std::optional<Kind> kind) {
 	const auto flags = Get(&peer->session()).flags;
 	if (!Has(flags, Flag::Deleted)) {
 		return false;
 	} else if (const auto user = peer->asUser(); user && user->isBot()) {
 		return Has(flags, Flag::Bots) && Has(flags, Flag::DeletedPrivate);
+	} else if (!kind) {
+		return true;
 	}
-	switch (KindOf(peer)) {
+	switch (*kind) {
 	case Kind::Private: return Has(flags, Flag::DeletedPrivate);
 	case Kind::Groups: return Has(flags, Flag::DeletedGroups);
 	case Kind::Channels: return Has(flags, Flag::DeletedChannels);
@@ -142,14 +146,18 @@ Kind KindOf(not_null<PeerData*> peer) {
 	Unexpected("Kind in Saving::SavesDeleted.");
 }
 
-[[nodiscard]] bool SavesEditsByDefault(not_null<PeerData*> peer) {
+[[nodiscard]] bool SavesEditsByDefault(
+		not_null<PeerData*> peer,
+		std::optional<Kind> kind) {
 	const auto flags = Get(&peer->session()).flags;
 	if (!Has(flags, Flag::Edits)) {
 		return false;
 	} else if (const auto user = peer->asUser(); user && user->isBot()) {
 		return Has(flags, Flag::Bots) && Has(flags, Flag::EditsPrivate);
+	} else if (!kind) {
+		return true;
 	}
-	switch (KindOf(peer)) {
+	switch (*kind) {
 	case Kind::Private: return Has(flags, Flag::EditsPrivate);
 	case Kind::Groups: return Has(flags, Flag::EditsGroups);
 	case Kind::Channels: return Has(flags, Flag::EditsChannels);
@@ -162,26 +170,38 @@ Kind KindOf(not_null<PeerData*> peer) {
 }
 
 bool SavesDeleted(not_null<PeerData*> peer) {
-	switch (Exception(peer)) {
-	case Exceptions::Choice::Never: return false;
-	case Exceptions::Choice::Always: return true;
-	case Exceptions::Choice::Default: break;
-	}
-	return SavesDeletedByDefault(peer);
+	return SavesDeleted(peer, KindOf(peer));
 }
 
 bool KeepsForMe(not_null<PeerData*> peer) {
-	return (Exception(peer) == Exceptions::Choice::Always)
-		|| SavesDeletedByDefault(peer);
+	return KeepsForMe(peer, KindOf(peer));
 }
 
 bool SavesEdits(not_null<PeerData*> peer) {
+	return SavesEdits(peer, KindOf(peer));
+}
+
+bool SavesDeleted(not_null<PeerData*> peer, std::optional<Kind> kind) {
 	switch (Exception(peer)) {
 	case Exceptions::Choice::Never: return false;
 	case Exceptions::Choice::Always: return true;
 	case Exceptions::Choice::Default: break;
 	}
-	return SavesEditsByDefault(peer);
+	return SavesDeletedByDefault(peer, kind);
+}
+
+bool KeepsForMe(not_null<PeerData*> peer, std::optional<Kind> kind) {
+	return (Exception(peer) == Exceptions::Choice::Always)
+		|| SavesDeletedByDefault(peer, kind);
+}
+
+bool SavesEdits(not_null<PeerData*> peer, std::optional<Kind> kind) {
+	switch (Exception(peer)) {
+	case Exceptions::Choice::Never: return false;
+	case Exceptions::Choice::Always: return true;
+	case Exceptions::Choice::Default: break;
+	}
+	return SavesEditsByDefault(peer, kind);
 }
 
 bool SavesMedia(not_null<PeerData*> peer) {

@@ -1320,6 +1320,9 @@ void DocumentData::save(
 				fromCloud,
 				autoLoading,
 				cacheTag());
+		} else if (TGHub::MessageHistory::FromSync(this)) {
+			status = FileDownloadFailed; // Telegram knows nothing of it.
+			return;
 		} else {
 			_loader = std::make_unique<mtpFileLoader>(
 				&session(),
@@ -1753,7 +1756,8 @@ bool DocumentData::useStreamingLoader() const {
 }
 
 bool DocumentData::canBeStreamed() const {
-	return hasRemoteLocation() && supportsStreaming();
+	return (hasRemoteLocation() || TGHub::MessageHistory::FromSync(this))
+		&& supportsStreaming();
 }
 
 void DocumentData::setInappPlaybackFailed() {
@@ -1827,7 +1831,8 @@ bool DocumentData::isNull() const {
 		&& !hasWebLocation()
 		&& _url.isEmpty()
 		&& !uploading()
-		&& _location.isEmpty();
+		&& _location.isEmpty()
+		&& !TGHub::MessageHistory::FromSync(this);
 }
 
 MTPInputDocument DocumentData::mtpInput() const {

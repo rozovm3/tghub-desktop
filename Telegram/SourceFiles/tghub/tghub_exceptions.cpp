@@ -195,11 +195,30 @@ Choice Get(not_null<PeerData*> peer, Kind kind) {
 		: Get(&peer->session(), peer->id, kind);
 }
 
+std::vector<Exception> All(not_null<Main::Session*> session) {
+	auto result = std::vector<Exception>();
+	for (const auto &[peer, chat] : Loaded(session)) {
+		for (const auto kind : { Kind::Saving, Kind::Reading, Kind::Typing }) {
+			if (const auto choice = chat.get(kind); choice != Choice()) {
+				result.push_back({ peer, kind, choice });
+			}
+		}
+	}
+	return result;
+}
+
 void Set(not_null<PeerData*> peer, Kind kind, Choice choice) {
-	const auto session = &peer->session();
+	Set(&peer->session(), peer->id, kind, choice);
+}
+
+void Set(
+		not_null<Main::Session*> session,
+		PeerId peer,
+		Kind kind,
+		Choice choice) {
 	auto &chats = Loaded(session);
 	auto chat = Chat();
-	if (const auto i = chats.find(peer->id); i != end(chats)) {
+	if (const auto i = chats.find(peer); i != end(chats)) {
 		chat = i->second;
 	}
 	if (chat.get(kind) == choice) {
@@ -207,9 +226,9 @@ void Set(not_null<PeerData*> peer, Kind kind, Choice choice) {
 	}
 	chat.set(kind, choice);
 	if (chat.empty()) {
-		chats.remove(peer->id);
+		chats.remove(peer);
 	} else {
-		chats[peer->id] = chat;
+		chats[peer] = chat;
 	}
 	Save(session, chats);
 	ChangesStream().fire_copy(session);

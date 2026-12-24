@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "data/data_msg_id.h"
+#include "tghub/tghub_message_kinds.h"
 #include "tghub/tghub_saving.h"
 
 class DocumentData;
@@ -54,17 +55,6 @@ class Loader;
 // in the account folder and shown in its chat as a local copy with a
 // client-side id, which nothing sends to the server.
 namespace TGHub::MessageHistory {
-
-enum class UsageKind : uchar {
-	Photo,
-	Video,
-	File,
-	Voice,
-	Music,
-	Gif,
-	Text,
-};
-inline constexpr auto kUsageKindCount = 7;
 
 struct ChatUsage {
 	PeerId peer = 0;
@@ -114,11 +104,50 @@ private:
 
 };
 
+// Whether the delete box asks if saved messages are to be erased on all
+// devices: some of these are, and TGHub Sync is connected.
+[[nodiscard]] bool CanEraseEverywhere(
+	not_null<Main::Session*> session,
+	const std::vector<FullMsgId> &ids);
+
+// The answer, while the box deletes.
+class EraseEverywhere final {
+public:
+	explicit EraseEverywhere(bool everywhere);
+	~EraseEverywhere();
+
+private:
+	bool _was = false;
+
+};
+
+// Asks whether to erase and, with TGHub Sync, on which devices.
+void ConfirmErase(
+	std::shared_ptr<Ui::Show> show,
+	not_null<Main::Session*> session,
+	rpl::producer<QString> text,
+	rpl::producer<QString> confirm,
+	Fn<void(bool everywhere)> erase);
+
+// The server took a message of mine. The message keeps its local date, but
+// all devices know it by this one.
+void SentWithDate(not_null<const HistoryItem*> item, TimeId date);
+
+// A kept copy of a protected message: its text can be copied, nothing of it
+// is saved or sent anywhere.
+[[nodiscard]] bool IsProtectedCopy(not_null<const HistoryItem*> item);
+
+// The file came from TGHub Sync and only our archive has it.
+[[nodiscard]] bool FromSync(not_null<const DocumentData*> document);
+
 // I cleared the history, deleted the chat or left it. What is kept stays
 // (as in AyuGram): the copies come back in the chat, only "Clear deleted",
 // "Storage usage" and logging out erase them. What this deletes now isn't
 // kept.
 void Cleared(not_null<History*> history);
+
+// I am leaving a channel, its history is only unloaded: for TGHub Sync.
+void Left(not_null<History*> history);
 
 // An edit of an existing message arrived, before it is applied.
 void Edited(
@@ -204,6 +233,7 @@ void AddChatActions(
 bool ClearUsage(
 	not_null<Main::Session*> session,
 	PeerId peer,
-	const std::vector<UsageKind> &kinds);
+	const std::vector<UsageKind> &kinds,
+	bool everywhere = false);
 
 } // namespace TGHub::MessageHistory

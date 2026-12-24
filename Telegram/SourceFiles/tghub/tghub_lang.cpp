@@ -11,17 +11,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_utilities.h"
 
 namespace TGHub {
-namespace {
 
-[[nodiscard]] bool Russian() {
+bool Russian() {
 	const auto &instance = Lang::GetInstance();
 	const auto ru = [](const QString &id) {
 		return id.startsWith(u"ru"_q, Qt::CaseInsensitive);
 	};
 	return ru(instance.id()) || ru(instance.baseId());
 }
-
-} // namespace
 
 QString Text(Phrase phrase) {
 	const auto ru = Russian();

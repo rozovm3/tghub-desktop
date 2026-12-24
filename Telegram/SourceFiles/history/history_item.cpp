@@ -80,6 +80,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_shared_media.h"
 #include "tghub/tghub_interface.h"
 #include "tghub/tghub_message_history.h"
+#include "tghub/tghub_sync_open.h"
 #include "tgw/tgw_media.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_isolated_emoji.h"
@@ -2864,6 +2865,7 @@ void HistoryItem::applySentMessage(const MTPDmessage &data) {
 		return;
 	}
 	history()->session().ephemeralMessages().revertAnchored(this);
+	TGHub::MessageHistory::SentWithDate(this, data.vdate().v);
 
 	if (data.is_invert_media()) {
 		_flags |= MessageFlag::InvertMedia;
@@ -2975,6 +2977,8 @@ void HistoryItem::applySentMessage(
 	if (_isServiceMessage) {
 		return;
 	}
+	TGHub::MessageHistory::SentWithDate(this, data.vdate().v);
+
 	const auto existingRichPage = Get<HistoryMessageRichPageSource>();
 	updateSentContent({
 		text,
@@ -3528,7 +3532,8 @@ bool HistoryItem::forbidsForward() const {
 }
 
 bool HistoryItem::forbidsSaving() const {
-	if (forbidsForward()) {
+	if (forbidsForward()
+		|| TGHub::MessageHistory::IsProtectedCopy(this)) {
 		return true;
 	} else if (_media && _media->ttlSeconds()) {
 		// TGHub: kept self-destructing media can be saved.
@@ -4244,6 +4249,9 @@ TextWithEntities HistoryItem::translatedTextWithLocalEntities() const {
 		return {};
 	}
 	auto result = withLocalEntities(translatedText());
+	if (!isSponsored()) {
+		result = TGHub::Sync::WithLinks(std::move(result));
+	}
 
 	if (hideLinks()) {
 		const auto isUrl = [](const EntityInText &entity) {

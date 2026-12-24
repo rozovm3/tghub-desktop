@@ -14,6 +14,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_common.h"
 #include "tghub/tghub_ghost.h"
 #include "tghub/tghub_lang.h"
+#include "tghub/tghub_sync_screen.h"
+#include "ui/layers/show.h"
 #include "ui/widgets/buttons.h"
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_session_controller.h"
@@ -27,6 +29,15 @@ namespace {
 	return Core::App().domain().started()
 		? Core::App().activeAccount().maybeSession()
 		: nullptr;
+}
+
+void ToggleGhost(
+		std::shared_ptr<Ui::Show> show,
+		not_null<Main::Session*> session) {
+	const auto enabled = !Ghost::Get(session).active();
+	Sync::TurnGhost(show, session, [=](Ghost::Settings settings) {
+		return settings.withGhostMode(enabled);
+	});
 }
 
 } // namespace
@@ -48,7 +59,7 @@ void AddMainMenuToggle(
 		return settings.active();
 	}), true);
 	button->addClickHandler([=] {
-		Ghost::Toggle(session);
+		ToggleGhost(controller->uiShow(), session);
 	});
 }
 
@@ -67,7 +78,7 @@ rpl::producer<QString> TrayToggleText(rpl::producer<> updates) {
 
 void TrayToggle() {
 	if (const auto session = ActiveSession()) {
-		Ghost::Toggle(session);
+		ToggleGhost(nullptr, session);
 	}
 }
 

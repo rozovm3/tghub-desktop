@@ -61,6 +61,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "support/support_helper.h"
 #include "tghub/tghub_hide_read.h"
 #include "tghub/tghub_message_history.h"
+#include "tghub/tghub_sync_client.h"
 #include "tgw/tgw_storage.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/text_utilities.h"
@@ -194,6 +195,7 @@ Session::Session(
 
 	TGHub::HideRead::Start(this); // TGHub Ghost Mode v1.1.
 	TGHub::MessageHistory::Start(this); // TGHub message history.
+	TGHub::Sync::Start(this); // Nothing if it isn't connected.
 
 	_api->requestTermsUpdate();
 	_api->requestFullPeer(_user);

@@ -79,6 +79,7 @@ private:
 	object_ptr<Ui::Checkbox> _revoke = { nullptr };
 	object_ptr<Ui::SlideWrap<Ui::Checkbox>> _revokeRemember = { nullptr };
 	object_ptr<Ui::Checkbox> _tghubKeepForMe = { nullptr };
+	object_ptr<Ui::Checkbox> _tghubEverywhere = { nullptr };
 	object_ptr<Ui::LinkButton> _autoDeleteSettings = { nullptr };
 
 	int _fullHeight = 0;

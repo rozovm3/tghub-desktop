@@ -22,6 +22,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tghub/tghub_message_history.h"
 #include "tghub/tghub_saving.h"
 #include "tghub/tghub_sync_core.h"
+#include "tghub/tghub_sync_lang.h"
+#include "tghub/tghub_sync_screen.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/single_choice_box.h"
 #include "ui/layers/generic_box.h"
@@ -122,6 +124,7 @@ void AddToggle(
 // A right click on an option locks it.
 void SetupGhostMode(
 		not_null<Ui::VerticalLayout*> container,
+		std::shared_ptr<Ui::Show> show,
 		not_null<Main::Session*> session,
 		not_null<rpl::variable<Ghost::Settings>*> settings) {
 	Ui::AddSkip(container);
@@ -164,7 +167,10 @@ void SetupGhostMode(
 		wrap->toggle(!wrap->toggled(), anim::type::normal);
 	});
 	toggle->setClickedCallback([=] {
-		Ghost::Toggle(session);
+		const auto enabled = !Ghost::Get(session).active();
+		Sync::TurnGhost(show, session, [=](Ghost::Settings value) {
+			return value.withGhostMode(enabled);
+		});
 	});
 	settings->value(
 	) | rpl::on_next([=](const Ghost::Settings &value) {
@@ -187,14 +193,22 @@ void SetupGhostMode(
 				st::settingsCheckbox),
 			st::settingsCheckboxPadding);
 		checkbox->checkedChanges(
-		) | rpl::on_next([=](bool checked) {
-			Update(session, [&](Ghost::Settings &value) {
+		) | rpl::filter([=](bool checked) {
+			// Not when the box only follows what is stored.
+			const auto stored = Ghost::Get(session).options & option;
+			return (checked != (stored != 0));
+		}) | rpl::on_next([=](bool checked) {
+			Sync::TurnGhost(show, session, [=](Ghost::Settings value) {
 				if (checked) {
 					value.options |= option;
 				} else {
 					value.options &= ~Options(option);
 				}
-			});
+				return value;
+			}, Text(OptionPhrase(option)), crl::guard(checkbox, [=] {
+				const auto stored = Ghost::Get(session).options & option;
+				checkbox->setChecked(stored != 0);
+			}));
 		}, checkbox->lifetime());
 		settings->changes(
 		) | rpl::on_next([=](const Ghost::Settings &value) {
@@ -924,18 +938,21 @@ void ConfirmClearUsage(
 	}
 	const auto session = &controller->session();
 	const auto show = controller->uiShow();
-	show->show(Ui::MakeConfirmBox({
-		.text = Value(Phrase::ClearSelectedSure),
-		.confirmed = [=](Fn<void()> close) {
-			if (!MessageHistory::ClearUsage(session, peer, kinds)) {
+	MessageHistory::ConfirmErase(
+		show,
+		session,
+		Value(Phrase::ClearSelectedSure),
+		Value(Phrase::ClearSelected),
+		[=](bool everywhere) {
+			if (!MessageHistory::ClearUsage(
+					session,
+					peer,
+					kinds,
+					everywhere)) {
 				show->showToast(Text(Phrase::SavedUnread));
 			}
-			close();
 			done();
-		},
-		.confirmText = Value(Phrase::ClearSelected),
-		.confirmStyle = &st::attentionBoxButton,
-	}));
+		});
 }
 
 void ChatUsageBox(
@@ -1135,7 +1152,7 @@ GhostModeSection::GhostModeSection(
 	const auto settings = content->lifetime().make_state<
 		rpl::variable<Ghost::Settings>
 	>(Ghost::Value(session));
-	SetupGhostMode(content, session, settings);
+	SetupGhostMode(content, controller->uiShow(), session, settings);
 	Ui::ResizeFitChild(this, content);
 }
 
@@ -1236,6 +1253,15 @@ TGHubSection::TGHubSection(
 	)->setClickedCallback([=] {
 		showOther(MessageSavingSection::Id());
 	});
+	Settings::AddButtonWithLabel(
+		content,
+		Value(SyncPhrase::Title),
+		Sync::ShortStatus(session),
+		st::settingsButton,
+		{ &st::menuIconDevices }
+	)->setClickedCallback([=] {
+		showOther(Sync::SettingsId());
+	});
 	Ui::AddSkip(content);
 	Ui::AddDividerText(content, Value(Phrase::AccountSettingsAbout));
 
@@ -1272,6 +1298,10 @@ rpl::producer<QString> TGHubSection::title() {
 
 Settings::Type SettingsId() {
 	return TGHubSection::Id();
+}
+
+Settings::Type MessageSavingId() {
+	return MessageSavingSection::Id();
 }
 
 void AddSettingsButton(Settings::Builder::SectionBuilder &builder) {

@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "tghub/tghub_lang.h"
 #include "tghub/tghub_message_history.h"
+#include "tghub/tghub_sync_lang.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_layers.h"
@@ -249,6 +250,14 @@ void DeleteMessagesBox::prepare() {
 			false,
 			st::defaultBoxCheckbox);
 	}
+	if (canDelete
+		&& TGHub::MessageHistory::CanEraseEverywhere(_session, _ids)) {
+		_tghubEverywhere.create(
+			this,
+			TGHub::Text(TGHub::SyncPhrase::EraseEverywhere),
+			false,
+			st::defaultBoxCheckbox);
+	}
 
 	if (_wipeHistoryJustClear && _wipeHistoryPeer) {
 		const auto validator = TTLMenu::TTLValidator(
@@ -294,6 +303,10 @@ void DeleteMessagesBox::prepare() {
 		if (_tghubKeepForMe) {
 			fullHeight += st::boxMediumSkip
 				+ _tghubKeepForMe->heightNoMargins();
+		}
+		if (_tghubEverywhere) {
+			fullHeight += st::boxMediumSkip
+				+ _tghubEverywhere->heightNoMargins();
 		}
 		if (_autoDeleteSettings) {
 			fullHeight += st::boxMediumSkip
@@ -469,6 +482,14 @@ void DeleteMessagesBox::resizeEvent(QResizeEvent *e) {
 		_tghubKeepForMe->moveToLeft(padding.left(), top);
 		top += _tghubKeepForMe->heightNoMargins() + st::boxLittleSkip;
 	}
+	if (_tghubEverywhere) {
+		if (_revoke || _tghubKeepForMe) {
+			top += st::boxMediumSkip - st::boxLittleSkip;
+		}
+		_tghubEverywhere->resizeToNaturalWidth(width() - 2 * padding.left());
+		_tghubEverywhere->moveToLeft(padding.left(), top);
+		top += _tghubEverywhere->heightNoMargins() + st::boxLittleSkip;
+	}
 	if (_autoDeleteSettings) {
 		top += st::boxMediumSkip - st::boxLittleSkip;
 		_autoDeleteSettings->moveToLeft(padding.left(), top);
@@ -601,8 +622,10 @@ void DeleteMessagesBox::deleteAndClear() {
 	}
 	const auto ids = _ids;
 	const auto keepForMe = _tghubKeepForMe && _tghubKeepForMe->checked();
+	const auto everywhere = _tghubEverywhere && _tghubEverywhere->checked();
 	invokeCallbackAndClose();
 	const auto keep = TGHub::MessageHistory::KeepForMe(keepForMe);
+	const auto erase = TGHub::MessageHistory::EraseEverywhere(everywhere);
 	session->data().histories().deleteMessages(ids, revoke);
 	session->data().sendHistoryChangeNotifications();
 }

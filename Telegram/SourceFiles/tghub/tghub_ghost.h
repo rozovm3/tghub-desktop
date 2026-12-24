@@ -8,6 +8,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "base/flags.h"
+#include "data/data_msg_id.h"
+#include "data/data_peer_id.h"
 
 class History;
 class HistoryItem;
@@ -102,11 +104,16 @@ struct Settings {
 	not_null<Main::Session*> session);
 void Set(not_null<Main::Session*> session, const Settings &settings);
 
+// The same by another device, for TGHub Sync. By itself it sends nothing to
+// Telegram: neither "online" nor a read until the person does something
+// after this time, in which they may still take it back.
+void SetQuietly(
+	not_null<Main::Session*> session,
+	const Settings &settings,
+	crl::time quiet);
+
 // Fires when the settings of any account change.
 [[nodiscard]] rpl::producer<> Changed();
-
-// The main menu and the tray menu switch: Settings::withGhostMode.
-void Toggle(not_null<Main::Session*> session);
 
 // Hooks.
 

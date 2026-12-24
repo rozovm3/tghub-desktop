@@ -175,6 +175,9 @@ enum class Phrase {
 	DetailsFileDc,
 };
 
+// Whether to use the Russian ones.
+[[nodiscard]] bool Russian();
+
 [[nodiscard]] QString Text(Phrase phrase);
 [[nodiscard]] rpl::producer<QString> Value(Phrase phrase);
 

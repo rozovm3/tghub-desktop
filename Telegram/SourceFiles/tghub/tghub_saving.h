@@ -107,4 +107,16 @@ void Set(not_null<Main::Session*> session, const Settings &settings);
 // save", whatever else the exception of the chat says.
 [[nodiscard]] bool KeepsForMe(not_null<PeerData*> peer);
 
+// Of a chat that isn't loaded, with what is known of its type. If nothing
+// is, only the switch of all chats and the exception count.
+[[nodiscard]] bool SavesDeleted(
+	not_null<PeerData*> peer,
+	std::optional<Kind> kind);
+[[nodiscard]] bool SavesEdits(
+	not_null<PeerData*> peer,
+	std::optional<Kind> kind);
+[[nodiscard]] bool KeepsForMe(
+	not_null<PeerData*> peer,
+	std::optional<Kind> kind);
+
 } // namespace TGHub::Saving

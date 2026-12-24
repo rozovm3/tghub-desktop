@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_file_origin.h"
 #include "data/data_session.h"
 #include "main/main_session.h"
+#include "tghub/tghub_message_history.h"
 #include "window/window_session_controller.h"
 
 namespace Api {
@@ -24,6 +25,9 @@ void ToggleExistingMedia(
 		Data::FileOrigin origin,
 		ToggleRequestCallback toggleRequest,
 		DoneCallback &&done) {
+	if (TGHub::MessageHistory::FromSync(document)) {
+		return; // Telegram knows nothing of it.
+	}
 	const auto api = &document->session().api();
 
 	auto performRequest = [=](const auto &repeatRequest) -> void {

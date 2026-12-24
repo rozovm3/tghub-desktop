@@ -73,6 +73,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "iv/iv_instance.h"
+#include "tghub/tghub_sync_open.h"
 #include "wallet/wallet_panel.h"
 #include "wallet/wallet_ton_connect_link.h"
 #include "apiwrap.h"
@@ -2063,6 +2064,19 @@ const std::vector<LocalUrlHandler> &InternalUrlHandlers() {
 		{
 			u"^tme_getpremium(\\?.*)?$"_q,
 			ResolveGetPremium,
+		},
+		{
+			TGHub::Sync::DownloadLinkExpression(),
+			[](
+					Window::SessionController *controller,
+					const Match &match,
+					const QVariant &context) {
+				return TGHub::Sync::HandleDownload(
+					controller,
+					match->captured(1),
+					match->captured(2),
+					match->captured(3));
+			},
 		},
 	};
 	return Result;

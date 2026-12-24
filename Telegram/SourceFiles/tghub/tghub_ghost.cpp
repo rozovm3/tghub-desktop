@@ -149,6 +149,52 @@ void CancelOffline(not_null<Main::Session*> session) {
 	}
 }
 
+[[nodiscard]] auto &QuietTill() {
+	static auto result = base::flat_map<
+		not_null<Main::Session*>,
+		crl::time>();
+	return result;
+}
+
+// Another device has turned Ghost Mode off, nobody has touched this one yet.
+[[nodiscard]] bool Quiet(not_null<Main::Session*> session) {
+	const auto i = QuietTill().find(session);
+	if (i == end(QuietTill())) {
+		return false;
+	} else if (Core::App().lastNonIdleTime() <= i->second) {
+		return true;
+	}
+	QuietTill().erase(i);
+	return false;
+}
+
+void Write(not_null<Main::Session*> session, const Settings &settings) {
+	const auto was = Get(session);
+	if (was == settings) {
+		return;
+	}
+	WriteInt(session, kOptionsKey, int(settings.options.value()));
+	WriteInt(session, kLockedKey, int(settings.locked.value()));
+	WriteInt(
+		session,
+		kExtraKey,
+		(settings.readAfterAction ? 0 : kReadAfterActionOff)
+			| (settings.useScheduledMessages ? kUseScheduledMessages : 0)
+			| (settings.suggestForStories ? kSuggestForStories : 0)
+			| (int(settings.sendWithoutSound) << kSendWithoutSoundShift));
+	Changes().fire_copy(session);
+
+	if (!SendsOffline(session)) {
+		CancelOffline(session);
+	}
+	const auto online = Option::DontSendOnline;
+	if ((was.options & online) != (settings.options & online)) {
+		// Switched on while the app is in use: one "offline" goes out.
+		// Switched off: "online" goes out as usual if the app is in use.
+		session->api().updates().updateOnline();
+	}
+}
+
 } // namespace
 
 bool Settings::active() const {
@@ -216,39 +262,24 @@ rpl::producer<Settings> Value(not_null<Main::Session*> session) {
 }
 
 void Set(not_null<Main::Session*> session, const Settings &settings) {
-	const auto was = Get(session);
-	if (was == settings) {
-		return;
-	}
-	WriteInt(session, kOptionsKey, int(settings.options.value()));
-	WriteInt(session, kLockedKey, int(settings.locked.value()));
-	WriteInt(
-		session,
-		kExtraKey,
-		(settings.readAfterAction ? 0 : kReadAfterActionOff)
-			| (settings.useScheduledMessages ? kUseScheduledMessages : 0)
-			| (settings.suggestForStories ? kSuggestForStories : 0)
-			| (int(settings.sendWithoutSound) << kSendWithoutSoundShift));
-	Changes().fire_copy(session);
+	Write(session, settings);
+}
 
-	if (!SendsOffline(session)) {
-		CancelOffline(session);
+void SetQuietly(
+		not_null<Main::Session*> session,
+		const Settings &settings,
+		crl::time quiet) {
+	if (!QuietTill().contains(session)) {
+		session->lifetime().add([=] {
+			QuietTill().remove(session);
+		});
 	}
-	const auto online = Option::DontSendOnline;
-	if ((was.options & online) != (settings.options & online)) {
-		// Switched on while the app is in use: one "offline" goes out.
-		// Switched off: "online" goes out as usual if the app is in use.
-		session->api().updates().updateOnline();
-	}
+	QuietTill()[session] = crl::now() + quiet;
+	Write(session, settings);
 }
 
 rpl::producer<> Changed() {
 	return Changes().events() | rpl::to_empty;
-}
-
-void Toggle(not_null<Main::Session*> session) {
-	const auto settings = Get(session);
-	Set(session, settings.withGhostMode(!settings.active()));
 }
 
 bool HoldsReads(not_null<Main::Session*> session, PeerId peer) {
@@ -280,7 +311,7 @@ bool HidesTyping(not_null<PeerData*> peer) {
 }
 
 bool HidesOnline(not_null<Main::Session*> session) {
-	return Has(session, Option::DontSendOnline);
+	return Has(session, Option::DontSendOnline) || Quiet(session);
 }
 
 bool HidesStoryView(not_null<Main::Session*> session) {
@@ -298,7 +329,10 @@ bool HidesListen(not_null<HistoryItem*> item) {
 
 bool HoldsAutoRead(not_null<HistoryItem*> item) {
 	const auto history = item->history();
-	if (!HoldsReads(history) || ManualRead::Active()) {
+	const auto waits = Quiet(&history->session())
+		&& (Exceptions::Get(history->peer, Exceptions::Kind::Reading)
+			!= Exceptions::Choice::Always);
+	if ((!HoldsReads(history) && !waits) || ManualRead::Active()) {
 		return false;
 	}
 	if (!item->isRegular()) {

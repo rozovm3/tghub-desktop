@@ -17,6 +17,7 @@ namespace TGHub {
 
 // Settings > TGHub: all our settings in one place, as in AyuGram.
 [[nodiscard]] Settings::Type SettingsId();
+[[nodiscard]] Settings::Type MessageSavingId();
 
 // The "TGHub" button in the main settings.
 void AddSettingsButton(Settings::Builder::SectionBuilder &builder);

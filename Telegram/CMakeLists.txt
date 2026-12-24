@@ -84,6 +84,9 @@ include(cmake/test_iv_editor_table_grid.cmake)
 include(cmake/test_mtproto_aes.cmake)
 include(cmake/test_speech_model_rules.cmake)
 include(cmake/test_text_contracts.cmake)
+if (NOT DESKTOP_APP_USE_PACKAGED AND WIN32)
+    include(cmake/test_tghub.cmake)
+endif()
 if (WIN32)
     include(cmake/test_tghub_archive.cmake)
 endif()
@@ -2965,6 +2968,10 @@ PRIVATE
     tghub/tghub_menus.h
     tghub/tghub_message_history.cpp
     tghub/tghub_message_history.h
+    tghub/tghub_message_history_state.h
+    tghub/tghub_message_kinds.h
+    tghub/tghub_message_record.cpp
+    tghub/tghub_message_record.h
     tghub/tghub_interface_settings.cpp
     tghub/tghub_interface_settings.h
     tghub/tghub_message_menu.cpp
@@ -2976,8 +2983,31 @@ PRIVATE
     tghub/tghub_stories.cpp
     tghub/tghub_stories.h
     tghub/tghub_sync.h
+    tghub/tghub_sync_cbor.h
+    tghub/tghub_sync_client.cpp
+    tghub/tghub_sync_client.h
     tghub/tghub_sync_core.cpp
     tghub/tghub_sync_core.h
+    tghub/tghub_sync_ghost.cpp
+    tghub/tghub_sync_ghost.h
+    tghub/tghub_sync_history.cpp
+    tghub/tghub_sync_host.cpp
+    tghub/tghub_sync_host.h
+    tghub/tghub_sync_lang.cpp
+    tghub/tghub_sync_lang.h
+    tghub/tghub_sync_link.cpp
+    tghub/tghub_sync_link.h
+    tghub/tghub_sync_network.cpp
+    tghub/tghub_sync_network.h
+    tghub/tghub_sync_open.cpp
+    tghub/tghub_sync_open.h
+    tghub/tghub_sync_rows.cpp
+    tghub/tghub_sync_rows.h
+    tghub/tghub_sync_screen.cpp
+    tghub/tghub_sync_screen.h
+    tghub/tghub_sync_translate.cpp
+    tghub/tghub_sync_translate.h
+    tghub/tghub_sync_types.h
     tray_accounts_menu.h
     tray.cpp
     tray.h

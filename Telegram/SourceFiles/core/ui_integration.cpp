@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "mainwindow.h"
+#include "tghub/tghub_sync_open.h"
 #include "base/unixtime.h"
 #include "styles/style_chat_helpers.h"
 
@@ -465,6 +466,9 @@ bool UiIntegration::handleUrlClick(
 	const auto url = context.value<ClickHandlerContext>().keepWebAuthTokens
 		? original
 		: UrlWithoutWebAuthTokens(original);
+	if (TGHub::Sync::HandleLink(url, context)) {
+		return true;
+	}
 	const auto local = Core::TryConvertUrlToLocal(url);
 	if (Core::InternalPassportOrOAuthLink(local)) {
 		return true;

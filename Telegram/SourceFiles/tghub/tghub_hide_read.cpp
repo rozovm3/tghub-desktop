@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/timer.h"
 #include "base/weak_ptr.h"
+#include "data/data_forum_topic.h"
+#include "data/data_peer.h"
 #include "data/data_replies_list.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
@@ -30,6 +32,7 @@ namespace {
 // A QByteArray in the account's encrypted prefs: version, count, then
 // peer, root, till, hidden, server for each mark.
 constexpr auto kMarksKey = std::string_view("tghub_hide_read");
+constexpr auto kElsewhereKey = std::string_view("tghub_sync_seen");
 constexpr auto kVersion = qint32(1);
 constexpr auto kMaxMarks = 4096;
 constexpr auto kSaveDelay = crl::time(1000);
@@ -59,16 +62,27 @@ public:
 
 	[[nodiscard]] rpl::producer<> shownValue(const Key &key) const;
 
+	void seen(const Key &key, not_null<HistoryItem*> item);
+	[[nodiscard]] rpl::producer<SeenTill> seenNew() const;
+	void seenElsewhere(const Key &key, MsgId till);
+	void opened(not_null<History*> history);
+
 private:
 	// Reads of the chat are held back, so its marks count.
 	[[nodiscard]] bool active(const Key &key) const;
 	void load();
+	void loadElsewhere();
 	void save();
+	void saveElsewhere();
 	void apply();
+	// False: not known yet.
+	[[nodiscard]] bool applyElsewhere(const Key &key, MsgId till);
 	void changeShown(const Key &key, Fn<void()> change);
 
 	const not_null<Main::Session*> _session;
 	base::flat_map<Key, Mark> _marks;
+	base::flat_map<Key, MsgId> _elsewhere; // Not applied yet.
+	rpl::event_stream<SeenTill> _seenNew;
 	base::Timer _saveTimer;
 	rpl::event_stream<Key> _shownChanges;
 	rpl::lifetime _lifetime;
@@ -106,6 +120,7 @@ State::State(not_null<Main::Session*> session)
 : _session(session)
 , _saveTimer([=] { save(); }) {
 	load();
+	loadElsewhere();
 	rpl::merge(
 		Ghost::Changed(),
 		Exceptions::Changes(
@@ -166,6 +181,139 @@ rpl::producer<> State::shownValue(const Key &key) const {
 		) | rpl::filter([=](const Key &changed) {
 			return (changed == key);
 		}) | rpl::to_empty);
+}
+
+void State::seen(const Key &key, not_null<HistoryItem*> item) {
+	_seenNew.fire({ key.first, key.second, item->id, item->date() });
+}
+
+rpl::producer<SeenTill> State::seenNew() const {
+	return _seenNew.events();
+}
+
+void State::seenElsewhere(const Key &key, MsgId till) {
+	const auto was = _elsewhere.size();
+	if (!till) {
+		_elsewhere.remove(key);
+		if (lookup(key)) {
+			set(key, Mark());
+		}
+	} else if (applyElsewhere(key, till)) {
+		_elsewhere.remove(key);
+	} else {
+		const auto waits = _elsewhere.contains(key);
+		if (!waits && _elsewhere.size() >= kMaxMarks) {
+			return;
+		}
+		_elsewhere[key] = till;
+		saveElsewhere();
+		return;
+	}
+	if (_elsewhere.size() != was) {
+		saveElsewhere();
+	}
+}
+
+void State::opened(not_null<History*> history) {
+	const auto peer = history->peer->id;
+	auto known = std::vector<Key>();
+	for (const auto &[key, till] : _elsewhere) {
+		if (key.first == peer && applyElsewhere(key, till)) {
+			known.push_back(key);
+		}
+	}
+	for (const auto &key : known) {
+		_elsewhere.remove(key);
+	}
+	if (!known.empty()) {
+		saveElsewhere();
+	}
+}
+
+bool State::applyElsewhere(const Key &key, MsgId till) {
+	const auto history = _session->data().historyLoaded(key.first);
+	if (!history || !active(key)) {
+		return false;
+	}
+	auto unread = 0;
+	auto still = std::optional<int>();
+	if (key.second) {
+		const auto topic = history->peer->forumTopicFor(key.second);
+		const auto replies = topic ? topic->replies().get() : nullptr;
+		if (!replies || !replies->unreadCountKnown()) {
+			return false;
+		} else if (till <= replies->computeInboxReadTillFull()) {
+			return true;
+		}
+		unread = replies->unreadCountCurrent();
+		still = replies->tghubStillUnread(till);
+	} else {
+		if (history->isForum()
+			|| history->amMonoforumAdmin()
+			|| !history->trackUnreadMessages()) {
+			return true;
+		} else if (!history->unreadCountKnown()) {
+			return false;
+		} else if (till <= history->inboxReadTillId()) {
+			return true;
+		}
+		unread = history->unreadCount();
+		still = history->countStillUnreadLocal(till);
+	}
+	if (!still) {
+		return false;
+	}
+	set(key, {
+		.till = till,
+		.hidden = std::max(unread - *still, 0),
+		.server = unread,
+	});
+	return true;
+}
+
+void State::loadElsewhere() {
+	const auto data = _session->local().readPref<QByteArray>(
+		kElsewhereKey,
+		QByteArray());
+	if (data.isEmpty()) {
+		return;
+	}
+	auto stream = QDataStream(data);
+	auto version = qint32();
+	auto count = qint32();
+	stream >> version >> count;
+	if (version != kVersion || count < 0 || count > kMaxMarks) {
+		return;
+	}
+	for (auto i = 0; i != count; ++i) {
+		auto peer = quint64();
+		auto root = qint64();
+		auto till = qint64();
+		stream >> peer >> root >> till;
+		if (stream.status() != QDataStream::Ok) {
+			return;
+		}
+		_elsewhere[{ DeserializePeerId(peer), MsgId(root) }] = MsgId(till);
+	}
+}
+
+void State::saveElsewhere() {
+	if (_elsewhere.empty()) {
+		_session->local().clearPref(kElsewhereKey);
+		return;
+	}
+	auto data = QByteArray();
+	{
+		auto stream = QDataStream(&data, QIODevice::WriteOnly);
+		stream << kVersion << qint32(_elsewhere.size());
+		for (const auto &[key, till] : _elsewhere) {
+			stream
+				<< SerializePeerId(key.first)
+				<< qint64(key.second.bare)
+				<< qint64(till.bare);
+		}
+	}
+	_session->local().writePref<QByteArray>(kElsewhereKey, data);
 }
 
 void State::apply() {
@@ -285,9 +433,31 @@ void SeenNow(not_null<HistoryItem*> item) {
 		.hidden = std::max(unread - *still, 0),
 		.server = unread,
 	});
+	state->seen(key, item);
 }
 
 } // namespace
+
+rpl::producer<SeenTill> SeenNew(not_null<Main::Session*> session) {
+	const auto state = Lookup(session);
+	return state ? state->seenNew() : rpl::never<SeenTill>();
+}
+
+void SeenElsewhere(
+		not_null<Main::Session*> session,
+		PeerId peer,
+		MsgId rootId,
+		MsgId till) {
+	if (const auto state = Lookup(session)) {
+		state->seenElsewhere({ peer, rootId }, till);
+	}
+}
+
+void Opened(not_null<History*> history) {
+	if (const auto state = Lookup(&history->session())) {
+		state->opened(history);
+	}
+}
 
 void Start(not_null<Main::Session*> session) {
 	States().emplace(session, std::make_unique<State>(session));
@@ -338,6 +508,9 @@ void Seen(
 		.hidden = std::max(unread - *still, 0),
 		.server = unread,
 	});
+	if (history->isForum()) {
+		state->seen(key, item);
+	}
 }
 
 int Shown(not_null<const History*> history, int unread) {

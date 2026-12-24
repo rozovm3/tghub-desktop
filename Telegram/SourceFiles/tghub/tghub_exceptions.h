@@ -42,6 +42,20 @@ enum class Choice : uchar {
 [[nodiscard]] Choice Get(not_null<PeerData*> peer, Kind kind);
 void Set(not_null<PeerData*> peer, Kind kind, Choice choice);
 
+// For TGHub Sync: everything that isn't default, and a chat that may be not
+// known here yet.
+struct Exception {
+	PeerId peer = 0;
+	Kind kind = Kind::Saving;
+	Choice choice = Choice::Default;
+};
+[[nodiscard]] std::vector<Exception> All(not_null<Main::Session*> session);
+void Set(
+	not_null<Main::Session*> session,
+	PeerId peer,
+	Kind kind,
+	Choice choice);
+
 // Fires with the account whose exceptions changed.
 [[nodiscard]] rpl::producer<not_null<Main::Session*>> Changes();
 

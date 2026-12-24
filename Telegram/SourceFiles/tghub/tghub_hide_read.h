@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "data/data_msg_id.h"
+
 class History;
 class HistoryItem;
 
@@ -67,6 +69,27 @@ void Seen(
 void Seen(
 	not_null<Data::SavedSublist*> sublist,
 	not_null<HistoryItem*> item);
+
+// For TGHub Sync: what was seen here in chats and forum topics, not in
+// comments and direct messages of channels.
+struct SeenTill {
+	PeerId peer = 0;
+	MsgId rootId = 0;
+	MsgId till = 0;
+	TimeId date = 0;
+};
+[[nodiscard]] rpl::producer<SeenTill> SeenNew(
+	not_null<Main::Session*> session);
+
+// The same from my other devices, zero to forget it. It only changes what is
+// shown here. If the messages aren't known yet, it waits for the chat to be
+// opened.
+void SeenElsewhere(
+	not_null<Main::Session*> session,
+	PeerId peer,
+	MsgId rootId,
+	MsgId till);
+void Opened(not_null<History*> history);
 
 // The unread count to show for the server's count.
 [[nodiscard]] int Shown(not_null<const History*> history, int unread);
