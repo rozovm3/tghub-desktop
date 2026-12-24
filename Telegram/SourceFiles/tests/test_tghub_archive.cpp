@@ -22,6 +22,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 		} \
 	} while (false)
 
+namespace crl {
+
+// Asked for by lib_ui, never used here.
+rpl::producer<> on_main_update_requests() {
+	return rpl::never<>();
+}
+
+} // namespace crl
+
 namespace Logs {
 
 bool DebugEnabled() {

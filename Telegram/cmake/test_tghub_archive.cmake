@@ -27,12 +27,20 @@ PRIVATE
 
 target_include_directories(test_tghub_archive PRIVATE ${src_loc})
 
+target_compile_definitions(test_tghub_archive
+PRIVATE
+    TDESKTOP_API_ID=0
+    TDESKTOP_API_HASH=0
+)
+
 target_link_libraries(test_tghub_archive
 PRIVATE
     tdesktop::td_scheme
     desktop-app::lib_tl
+    desktop-app::lib_ui
     desktop-app::lib_base
     desktop-app::lib_storage
+    desktop-app::lib_webview
     desktop-app::external_openssl
     desktop-app::external_qt
     desktop-app::external_qt_static_plugins
