@@ -63,7 +63,8 @@ constexpr auto kPassPortion = 50;
 constexpr auto kPassLimit = uint32(2000);
 constexpr auto kPassPause = crl::time(5000);
 constexpr auto kPassRetry = crl::time(60 * 1000);
-constexpr auto kSeenPeriod = crl::time(30 * 60 * 1000);
+constexpr auto kSeenDelay = crl::time(500);
+constexpr auto kSeenLimit = crl::time(2000);
 constexpr auto kShowDelay = crl::time(1000);
 constexpr auto kGhostOffDelay = crl::time(1000);
 constexpr auto kGhostOffShown = crl::time(15000);
@@ -337,9 +338,12 @@ Client::Client(not_null<Main::Session*> session)
 				: std::nullopt),
 			.last = { uint32(seen.date), uint32(seen.till.bare) },
 		};
+		const auto now = crl::now();
 		if (!_seenTimer.isActive()) {
-			_seenTimer.callOnce(kSeenPeriod);
+			_seenTill = now + kSeenLimit;
 		}
+		_seenTimer.callOnce(
+			std::clamp(_seenTill - now, crl::time(1), kSeenDelay));
 	}, _lifetime);
 
 	Core::App().appDeactivatedValue(
@@ -366,6 +370,7 @@ Client::Client(not_null<Main::Session*> session)
 }
 
 Client::~Client() {
+	passSeen();
 	if (const auto state = this->state()) {
 		state->setSync(nullptr);
 	}

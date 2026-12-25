@@ -36,6 +36,7 @@ constexpr auto kElsewhereKey = std::string_view("tghub_sync_seen");
 constexpr auto kVersion = qint32(1);
 constexpr auto kMaxMarks = 4096;
 constexpr auto kSaveDelay = crl::time(1000);
+constexpr auto kElsewhereDelay = crl::time(100);
 
 using Key = std::pair<PeerId, MsgId>;
 
@@ -77,6 +78,7 @@ private:
 	void apply();
 	// False: not known yet.
 	[[nodiscard]] bool applyElsewhere(const Key &key, MsgId till);
+	void applyWaiting(PeerId peer = 0);
 	void changeShown(const Key &key, Fn<void()> change);
 
 	const not_null<Main::Session*> _session;
@@ -84,6 +86,7 @@ private:
 	base::flat_map<Key, MsgId> _elsewhere; // Not applied yet.
 	rpl::event_stream<SeenTill> _seenNew;
 	base::Timer _saveTimer;
+	base::Timer _elsewhereTimer;
 	rpl::event_stream<Key> _shownChanges;
 	rpl::lifetime _lifetime;
 
@@ -118,7 +121,8 @@ private:
 
 State::State(not_null<Main::Session*> session)
 : _session(session)
-, _saveTimer([=] { save(); }) {
+, _saveTimer([=] { save(); })
+, _elsewhereTimer([=] { applyWaiting(); }) {
 	load();
 	loadElsewhere();
 	rpl::merge(
@@ -159,6 +163,9 @@ void State::set(const Key &key, Mark mark) {
 }
 
 void State::countChanging(const Key &key, int count) {
+	if (_elsewhere.contains(key)) {
+		_elsewhereTimer.callOnce(kElsewhereDelay);
+	}
 	const auto i = _marks.find(key);
 	if (i == end(_marks)) {
 		return;
@@ -215,10 +222,13 @@ void State::seenElsewhere(const Key &key, MsgId till) {
 }
 
 void State::opened(not_null<History*> history) {
-	const auto peer = history->peer->id;
+	applyWaiting(history->peer->id);
+}
+
+void State::applyWaiting(PeerId peer) {
 	auto known = std::vector<Key>();
 	for (const auto &[key, till] : _elsewhere) {
-		if (key.first == peer && applyElsewhere(key, till)) {
+		if ((!peer || key.first == peer) && applyElsewhere(key, till)) {
 			known.push_back(key);
 		}
 	}
@@ -237,6 +247,7 @@ bool State::applyElsewhere(const Key &key, MsgId till) {
 	}
 	auto unread = 0;
 	auto still = std::optional<int>();
+	auto last = (HistoryItem*)nullptr;
 	if (key.second) {
 		const auto topic = history->peer->forumTopicFor(key.second);
 		const auto replies = topic ? topic->replies().get() : nullptr;
@@ -247,6 +258,7 @@ bool State::applyElsewhere(const Key &key, MsgId till) {
 		}
 		unread = replies->unreadCountCurrent();
 		still = replies->tghubStillUnread(till);
+		last = topic->lastServerMessage();
 	} else {
 		if (history->isForum()
 			|| history->amMonoforumAdmin()
@@ -259,8 +271,11 @@ bool State::applyElsewhere(const Key &key, MsgId till) {
 		}
 		unread = history->unreadCount();
 		still = history->countStillUnreadLocal(till);
+		last = history->lastServerMessage();
 	}
-	if (!still) {
+	if (last && last->id <= till) {
+		still = 0; // Known without the messages of the chat.
+	} else if (!still) {
 		return false;
 	}
 	set(key, {

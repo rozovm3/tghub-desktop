@@ -279,6 +279,7 @@ private:
 
 	base::flat_map<std::pair<PeerId, ::MsgId>, Seen> _seen;
 	base::Timer _seenTimer;
+	crl::time _seenTill = 0; // While it moves on, it waits till this.
 
 	std::vector<Notice> _unseen; // Kept on the disk, they come once.
 	std::vector<Notice> _important; // To be shown in a box.
