@@ -123,6 +123,9 @@ void Opened(not_null<History*> history);
 	not_null<const History*> history,
 	MsgId rootId,
 	MsgId serverReadTill);
+[[nodiscard]] MsgId ReadTill(
+	not_null<const Data::SavedSublist*> sublist,
+	MsgId serverReadTill);
 
 // The server's unread count is about to become count: History::
 // setUnreadCount (inside its notifier) and RepliesList::setUnreadCount.

@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_values.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tghub/tghub_hide_read.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/controls/userpic_button.h"
@@ -739,14 +740,25 @@ MessagesBarData Item::listMessagesBar(
 		bool markLastAsRead) {
 	if (elements.empty()) {
 		return {};
-	} else if (!_replies && !_sublist && !_history->unreadCount()) {
+	}
+
+	// TGHub Ghost Mode v1.1: what was seen here looks read.
+	const auto historyUnread = TGHub::HideRead::Shown(
+		_history,
+		_history->unreadCount());
+	if (!_replies && !_sublist && !historyUnread) {
 		return {};
 	}
 	const auto repliesTill = _replies
-		? _replies->computeInboxReadTillFull()
+		? TGHub::HideRead::ReadTill(
+			_history,
+			_thread->topicRootId(),
+			_replies->computeInboxReadTillFull())
 		: MsgId();
 	const auto sublistTill = _sublist
-		? _sublist->computeInboxReadTillFull()
+		? TGHub::HideRead::ReadTill(
+			_sublist,
+			_sublist->computeInboxReadTillFull())
 		: MsgId();
 	const auto migrated = (_replies || _sublist)
 		? nullptr
@@ -756,10 +768,10 @@ MessagesBarData Item::listMessagesBar(
 		: 0;
 	const auto historyTill = (_replies
 		|| _sublist
-		|| !_history->unreadCount()
+		|| !historyUnread
 		|| _history->amMonoforumAdmin())
 		? 0
-		: _history->inboxReadTillId();
+		: TGHub::HideRead::ReadTill(_history, _history->inboxReadTillId());
 	if (!_replies && !_sublist && !migratedTill && !historyTill) {
 		return {};
 	}

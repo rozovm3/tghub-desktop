@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "menu/menu_mark_as_read.h"
 #include "storage/storage_shared_media.h"
+#include "tghub/tghub_hide_read.h"
 #include "support/support_preload.h"
 #include "ui/chat/chat_style.h"
 #include "ui/widgets/elastic_scroll.h"
@@ -63,6 +64,11 @@ constexpr auto kBounceDuration = crl::time(400);
 	return st::historyPullNextThreshold * 2;
 }
 
+// TGHub Ghost Mode v1.1: without what was seen here.
+[[nodiscard]] int ShownUnread(not_null<const History*> history) {
+	return TGHub::HideRead::Shown(history, history->unreadCount());
+}
+
 [[nodiscard]] History *FindInList(
 		not_null<Dialogs::MainList*> list,
 		not_null<History*> current) {
@@ -73,7 +79,7 @@ constexpr auto kBounceDuration = crl::time(400);
 		}
 		const auto peer = history->peer;
 		if (peer->isBroadcast()
-			&& (history->unreadCount() > 0)
+			&& (ShownUnread(history) > 0)
 			&& !history->useTopPromotion()
 			&& peer->computeUnavailableReason().isEmpty()) {
 			return history;
@@ -542,7 +548,7 @@ void PullToNextChannel::Indicator::paintEvent(QPaintEvent *e) {
 		p.setOpacity(alpha);
 		if (next || topic) {
 			const auto count = next
-				? next->unreadCount()
+				? ShownUnread(next)
 				: topic->chatListUnreadState().messages;
 			const auto badgeShown = (release > 0.)
 				&& (next ? (count > 0) : MarkAsReadMenu::IsUnreadThread(topic));
@@ -941,7 +947,7 @@ void PullToNextChannel::handleOverscroll(
 			const auto next = _next.get();
 			if (_reached
 				&& next
-				&& (next->unreadCount() > 0)
+				&& (ShownUnread(next) > 0)
 				&& active()) {
 				_pulling = false;
 				_jumping = true;

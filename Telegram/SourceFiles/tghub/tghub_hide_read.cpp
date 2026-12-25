@@ -601,6 +601,12 @@ int Shown(not_null<const Data::SavedSublist*> sublist, int unread) {
 	return Shown(HistoryOf(sublist), RootOf(sublist), unread);
 }
 
+MsgId ReadTill(
+		not_null<const Data::SavedSublist*> sublist,
+		MsgId serverReadTill) {
+	return ReadTill(HistoryOf(sublist), RootOf(sublist), serverReadTill);
+}
+
 void UnreadCountChanging(
 		not_null<const Data::SavedSublist*> sublist,
 		int count) {

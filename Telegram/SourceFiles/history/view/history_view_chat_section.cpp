@@ -4603,7 +4603,9 @@ void ChatWidget::unreadCountUpdated() {
 				: std::optional<int>())
 			: _sublist
 			? (_sublist->unreadCountKnown()
-				? _sublist->unreadCountCurrent()
+				? TGHub::HideRead::Shown(
+					_sublist,
+					_sublist->unreadCountCurrent())
 				: std::optional<int>())
 			: std::optional<int>());
 	}
@@ -5648,7 +5650,9 @@ MessagesBarData ChatWidget::listMessagesBar(
 			_replies->computeInboxReadTillFull())
 		: MsgId();
 	const auto sublistTill = _sublist
-		? _sublist->computeInboxReadTillFull()
+		? TGHub::HideRead::ReadTill(
+			_sublist,
+			_sublist->computeInboxReadTillFull())
 		: MsgId();
 	const auto migrated = (_replies || _sublist)
 		? nullptr

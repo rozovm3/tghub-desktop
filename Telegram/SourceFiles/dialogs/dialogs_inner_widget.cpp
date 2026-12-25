@@ -75,6 +75,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_sponsored.h"
 #include "settings/settings_common.h"
 #include "storage/storage_account.h"
+#include "tghub/tghub_hide_read.h"
 #include "ui/chat/chats_filter_tag.h"
 #include "ui/controls/delete_message_context_action.h"
 #include "ui/effects/ripple_animation.h"
@@ -169,7 +170,10 @@ constexpr auto kPreviewPostsLimit = 3;
 		if (const auto history = row->key().history()) {
 			if (const auto user = history->peer->asUser()) {
 				if (user->botInfo && user->botInfo->hasMainApp) {
-					if (!history->unreadCount() && !history->unreadMark()) {
+					const auto unread = TGHub::HideRead::Shown( // TGHub
+						history,
+						history->unreadCount());
+					if (!unread && !history->unreadMark()) {
 						return user;
 					}
 				}
