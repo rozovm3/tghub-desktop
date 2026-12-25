@@ -33,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "settings/settings_common.h"
 #include "data/data_document_media.h"
 #include "storage/details/storage_file_utilities.h"
 #include "storage/file_download.h"
@@ -69,6 +70,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
 
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -3149,10 +3151,12 @@ void ConfirmErase(
 		=,
 		text = std::move(text)
 	](not_null<Ui::GenericBox*> box) mutable {
-		box->addRow(object_ptr<Ui::FlatLabel>(
-			box,
-			std::move(text),
-			st::boxLabel));
+		box->addRow(
+			object_ptr<Ui::FlatLabel>(
+				box,
+				std::move(text),
+				st::boxLabel),
+			st::boxPadding);
 		box->addRow(
 			object_ptr<Ui::FlatLabel>(
 				box,
@@ -3160,21 +3164,29 @@ void ConfirmErase(
 				st::boxDividerLabel),
 			style::margins(
 				st::boxRowPadding.left(),
-				st::boxMediumSkip,
+				0,
 				st::boxRowPadding.right(),
 				0));
+		box->setWidth(st::boxWideWidth);
+		Ui::AddSkip(box->verticalLayout());
+
+		// Three buttons in a row don't fit.
 		const auto add = [&](SyncPhrase phrase, bool everywhere) {
-			box->addButton(Value(phrase), [=] {
+			::Settings::AddButtonWithIcon(
+				box->verticalLayout(),
+				Value(phrase),
+				st::settingsAttentionButton
+			)->setClickedCallback([=] {
 				const auto weak = base::make_weak(box);
 				erase(everywhere);
 				if (weak) {
 					box->closeBox();
 				}
-			}, st::attentionBoxButton);
+			});
 		};
-		add(SyncPhrase::EraseEverywhere, true);
 		add(SyncPhrase::EraseHere, false);
-		box->addLeftButton(tr::lng_cancel(), [=] { box->closeBox(); });
+		add(SyncPhrase::EraseEverywhere, true);
+		box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
 	}));
 }
 
