@@ -1996,6 +1996,9 @@ void History::checkLastMessage() {
 		if (!_loadedAtBottom && last->mainView()) {
 			_loadedAtBottom = true;
 			checkAddAllToUnreadMentions();
+
+			// TGHub: those after the last message have a place now.
+			checkLocalMessages();
 		}
 	} else if (_loadedAtBottom) {
 		setLastMessage(lastAvailableMessage());

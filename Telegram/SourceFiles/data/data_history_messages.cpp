@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
+#include "tghub/tghub_message_history.h"
 
 namespace Data {
 namespace {
@@ -754,6 +755,9 @@ rpl::producer<MessagesSlice> HistoryMessagesViewer(
 		};
 		viewer->around = around.target;
 		viewer->queryAroundId = around.query;
+
+		// TGHub: this section doesn't check the local messages of a history.
+		TGHub::MessageHistory::Restore(history);
 
 		if (held) {
 			const auto messages = &history->messages();

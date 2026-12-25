@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "tghub/tghub_ghost.h"
 #include "tghub/tghub_hide_read.h"
+#include "tghub/tghub_message_history.h"
 #include "window/notifications_manager.h"
 
 #include <QtGui/QPainter>
@@ -165,6 +166,10 @@ rpl::producer<MessagesSlice> SavedSublist::source(
 		viewer->limitAfter = limitAfter;
 
 		const auto history = owningHistory();
+
+		// TGHub: this section doesn't check the local messages of a history.
+		TGHub::MessageHistory::Restore(history);
+
 		history->session().changes().historyUpdates(
 			history,
 			HistoryUpdate::Flag::ClientSideMessages

@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "tghub/tghub_ghost.h"
 #include "tghub/tghub_hide_read.h"
+#include "tghub/tghub_message_history.h"
 #include "window/notifications_manager.h"
 
 namespace Data {
@@ -211,6 +212,9 @@ rpl::producer<MessagesSlice> RepliesList::source(
 		viewer->around = around;
 		viewer->limitBefore = limitBefore;
 		viewer->limitAfter = limitAfter;
+
+		// TGHub: this section doesn't check the local messages of a history.
+		TGHub::MessageHistory::Restore(_history);
 
 		_history->session().changes().historyUpdates(
 			_history,

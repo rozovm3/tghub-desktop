@@ -1641,8 +1641,10 @@ void State::createRowCopy(PeerId peer, MsgId topicRootId) {
 	for (const auto id : ids) {
 		const auto &records = chat(peer).records;
 		const auto i = records.find(id);
-		if (i != end(records) && restoreOne(history, i->second)) {
-			now = true;
+		if (i == end(records)) {
+			continue;
+		} else if (findCopy(peer, id) || restoreOne(history, i->second)) {
+			now = true; // The chat may have been opened meanwhile.
 		}
 	}
 	if (now) {
