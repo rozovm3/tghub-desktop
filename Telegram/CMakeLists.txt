@@ -2962,6 +2962,8 @@ PRIVATE
     tghub/tghub_hide_read.h
     tghub/tghub_interface_data.cpp
     tghub/tghub_interface_data.h
+    tghub/tghub_intro_cover.cpp
+    tghub/tghub_intro_cover.h
     tghub/tghub_lang.cpp
     tghub/tghub_lang.h
     tghub/tghub_menus.cpp

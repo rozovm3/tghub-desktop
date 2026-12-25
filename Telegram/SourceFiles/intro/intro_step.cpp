@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwindow.h"
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
+#include "tghub/tghub_intro_cover.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/effects/slide_animation.h"
 #include "ui/widgets/labels.h"
@@ -427,9 +428,8 @@ void Step::prepareCoverMask() {
 	Assert(mask.depth() == (sizeof(uint32) << 3));
 	auto maskIntsPerLineAdded = (mask.bytesPerLine() >> 2) - maskWidth;
 	Assert(maskIntsPerLineAdded >= 0);
-	auto realHeight = static_cast<float64>(maskHeight - 1);
+	const auto color = TGHub::IntroCover::Background();
 	for (auto y = 0; y != maskHeight; ++y) {
-		auto color = anim::color(st::introCoverTopBg, st::introCoverBottomBg, y / realHeight);
 		auto colorInt = anim::getPremultiplied(color);
 		for (auto x = 0; x != maskWidth; ++x) {
 			*maskInts++ = colorInt;
@@ -470,10 +470,10 @@ void Step::paintCover(QPainter &p, int top) {
 		auto rightShown = int(base::SafeRound(shown * rightFull));
 		right = rightShown - st::introCoverRight.width();
 	}
-	st::introCoverLeft.paint(p, left, coverHeight - st::introCoverLeft.height(), width());
-	st::introCoverRight.paint(p, width() - right - st::introCoverRight.width(), coverHeight - st::introCoverRight.height(), width());
+	st::introCoverLeft.paint(p, left, coverHeight - st::introCoverLeft.height(), width(), TGHub::IntroCover::Decoration());
+	st::introCoverRight.paint(p, width() - right - st::introCoverRight.width(), coverHeight - st::introCoverRight.height(), width(), TGHub::IntroCover::Decoration());
 
-	auto planeLeft = (width() - st::introCoverIcon.width()) / 2 - st::introCoverIconLeft;
+	auto planeLeft = (width() - st::introCoverIcon.width()) / 2;
 	auto planeTop = top + st::introCoverIconTop;
 	if (top < 0 && !_hasCover) {
 		const auto ratio = float64(st::introPlaneWidth / st::introPlaneHeight);
@@ -482,7 +482,9 @@ void Step::paintCover(QPainter &p, int top) {
 		planeLeft += deltaLeft;
 	//	planeTop += top;
 	}
-	st::introCoverIcon.paint(p, planeLeft, planeTop, width());
+	TGHub::IntroCover::PaintPlane(
+		p,
+		QRect(QPoint(planeLeft, planeTop), st::introCoverIcon.size()));
 }
 
 int Step::contentLeft() const {
