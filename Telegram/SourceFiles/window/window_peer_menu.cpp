@@ -106,6 +106,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_common.h"
 #include "support/support_helper.h"
+#include "tghub/tghub_ghost.h"
 #include "tghub/tghub_message_history.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/feature_list.h"
@@ -4010,6 +4011,9 @@ base::weak_qptr<Ui::BoxContent> ShowSendNowMessagesBox(
 			MTP_vector<MTPint>(ids)
 		)).done([=](const MTPUpdates &result) {
 			session->api().applyUpdates(result);
+
+			// TGHub Ghost Mode: "Go offline automatically".
+			TGHub::Ghost::AfterSent(session);
 		}).fail([=](const MTP::Error &error) {
 			session->api().sendMessageFail(error, history->peer);
 		}).send();
