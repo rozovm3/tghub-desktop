@@ -1845,6 +1845,7 @@ void State::markViewed(not_null<HistoryItem*> item) {
 void State::restore(not_null<History*> history) {
 	const auto peer = history->peer->id;
 	auto &chat = this->chat(peer);
+	downloadFirst(peer);
 	if (chat.restored) {
 		return;
 	}

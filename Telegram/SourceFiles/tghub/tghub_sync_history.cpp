@@ -832,18 +832,40 @@ void State::fileCame(const Sync::File &file) {
 	was = file;
 	touch(found.peer, found.record->id);
 
-	const auto &about = version ? version->about : found.record->about;
+	if (downloadsItself(found)) {
+		_sync->download(file);
+	}
+}
+
+bool State::downloadsItself(const Found &found) {
+	const auto &about = found.record->about;
 	const auto kind = about ? about->kind : Sync::MediaKind::File;
 	const auto itself = (kind == Sync::MediaKind::Photo)
 		|| (kind == Sync::MediaKind::Voice);
-	if (itself
+	return itself
 		&& _sync->downloadsItself()
 		&& syncFileParts(found).empty()
-		&& !version
+		&& !found.version
 		&& IsShown(*found.record)
 		&& !(found.record->flags & RecordFlag::MediaHidden)
-		&& Saving::SavesMedia(_session->data().peer(found.peer))) {
-		_sync->download(file);
+		&& Saving::SavesMedia(_session->data().peer(found.peer));
+}
+
+// The engine downloads what was asked for last before the rest, so what
+// waits in the chat that opens is asked for again, the newest at the end.
+void State::downloadFirst(PeerId peer) {
+	if (!_sync || _downloadsFirst == peer) {
+		return;
+	}
+	_downloadsFirst = peer;
+	auto &chat = this->chat(peer);
+	for (auto &[id, record] : chat.records) {
+		const auto found = Found{ &chat, peer, &record };
+		if (record.file
+			&& !(record.flags & RecordFlag::MediaRemoved)
+			&& downloadsItself(found)) {
+			_sync->download(*record.file);
+		}
 	}
 }
 

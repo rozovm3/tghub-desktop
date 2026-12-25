@@ -373,6 +373,10 @@ private:
 	void loadSyncPhotos(const Record &record, Fn<void()> done);
 	[[nodiscard]] std::vector<Stored> syncFileParts(const Found &found);
 
+	// Photos and voice messages, without being asked to.
+	[[nodiscard]] bool downloadsItself(const Found &found);
+	void downloadFirst(PeerId peer);
+
 	const not_null<Main::Session*> _session;
 	const QString _folder;
 	const MTP::AuthKeyPtr _key;
@@ -403,6 +407,7 @@ private:
 	base::flat_map<FullMsgId, TimeId> _sentDates;
 	base::flat_set<std::pair<PeerId, MsgId>> _touched;
 	bool _syncUnread = false; // Something came for what can't be read.
+	PeerId _downloadsFirst = 0;
 	base::flat_map<Sync::Id, int> _shortReads;
 	base::flat_map<DocumentId, not_null<DocumentData*>> _syncDocuments;
 	base::flat_map<PhotoId, not_null<PhotoData*>> _syncPhotos;
