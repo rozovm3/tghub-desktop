@@ -154,6 +154,20 @@ void Edited(
 	not_null<HistoryItem*> item,
 	const HistoryMessageEdition &edition);
 
+// What my message was before its media was replaced: this is shown while
+// the new one uploads. Lives while the answer of the server is applied.
+class BeforeEdit final {
+public:
+	explicit BeforeEdit(HistoryItem *item);
+	~BeforeEdit();
+
+	struct Was;
+
+private:
+	std::unique_ptr<Was> _data;
+
+};
+
 // The history checks its local messages: put the archived ones in.
 void Restore(not_null<History*> history);
 

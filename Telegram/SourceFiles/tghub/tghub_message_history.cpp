@@ -77,6 +77,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace TGHub::MessageHistory {
 
+struct BeforeEdit::Was {
+	FullMsgId id;
+	TextWithEntities text;
+	std::unique_ptr<Data::Media> media;
+	TimeId editDate = 0;
+};
+
 using namespace Storage::details;
 
 namespace {
@@ -110,6 +117,7 @@ enum class MediaKind : quint32 {
 
 bool KeepingForMe = false;
 bool ErasingEverywhere = false;
+const BeforeEdit::Was *EditedItem = nullptr;
 
 [[nodiscard]] int32 PhotoDc(not_null<PhotoData*> photo) {
 	for (const auto size : {
@@ -210,9 +218,9 @@ void WriteRecords(QDataStream &stream, const Chat &chat) {
 }
 
 [[nodiscard]] TextWithEntities PreviousText(
-		not_null<const HistoryItem*> item,
+		const TextWithEntities &text,
 		bool formatting) {
-	auto result = item->originalText();
+	auto result = text;
 	if (!formatting) {
 		result.entities.clear();
 	}
@@ -220,14 +228,14 @@ void WriteRecords(QDataStream &stream, const Chat &chat) {
 }
 
 // What a message we can't show as it was is about.
-[[nodiscard]] QString DescribedMedia(not_null<HistoryItem*> item) {
-	const auto media = item->media();
+[[nodiscard]] QString DescribedMedia(
+		Data::Media *media,
+		const TextWithEntities &text) {
 	if (!media || media->photo() || media->document()) {
 		return QString();
 	}
 	const auto result = media->notificationText().text;
-	const auto text = item->originalText().text;
-	return (result == text) ? QString() : result;
+	return (result == text.text) ? QString() : result;
 }
 
 [[nodiscard]] bool HasMedia(Data::Media *media) {
@@ -268,8 +276,15 @@ void WriteRecords(QDataStream &stream, const Chat &chat) {
 	return result * int64(sizeof(QChar));
 }
 
+// Only of what an edit replaces: the picture of a link preview or of a game
+// comes and changes by itself.
 [[nodiscard]] uint64 MediaId(Data::Media *media) {
-	if (!media) {
+	if (!media
+		|| media->webpage()
+		|| media->game()
+		|| media->invoice()
+		|| media->poll()
+		|| media->todolist()) {
 		return 0;
 	} else if (const auto photo = media->photo()) {
 		return photo->id;
@@ -1471,8 +1486,10 @@ void State::deleted(
 				: opened
 				? (RecordFlag::Burned | RecordFlag::BurnedUnsent)
 				: 0);
-		record.text = PreviousText(item, formatting);
-		record.described = DescribedMedia(item);
+		record.text = PreviousText(item->originalText(), formatting);
+		record.described = DescribedMedia(
+			item->media(),
+			item->originalText());
 		SaveReply(record, item);
 		if (const auto signature = item->Get<HistoryMessageSigned>()) {
 			record.postAuthor = signature->author;
@@ -1669,18 +1686,38 @@ void State::edited(
 		const HistoryMessageEdition &edition) {
 	const auto peer = item->history()->peer;
 	if (!item->isRegular()
-		|| item->out()
 		|| item->isService()
 		|| edition.isEditHide
 		|| !Saving::SavesEdits(peer)) {
 		return;
 	}
-	const auto &was = item->originalText();
+	const auto edited = item->Get<HistoryMessageEdited>();
+	const auto saved = item->Get<HistoryMessageSavedMediaData>();
+	const auto before = (EditedItem && EditedItem->id == item->fullId())
+		? EditedItem
+		: nullptr;
+	const auto &was = before
+		? before->text
+		: saved
+		? saved->text
+		: item->originalText();
+	const auto wasMedia = before
+		? before->media.get()
+		: saved
+		? saved->media.get()
+		: item->media();
+	const auto wasEdited = before
+		? before->editDate
+		: saved
+		? saved->tghubEditDate
+		: edited
+		? edited->date
+		: TimeId();
 	const auto &now = edition.textWithEntities;
 	const auto textChanged = (was.text != now.text)
 		|| (was.entities != now.entities);
 	const auto mediaChanged = edition.mtpMedia
-		&& (MediaId(item->media()) != MediaId(edition.mtpMedia));
+		&& (MediaId(wasMedia) != MediaId(edition.mtpMedia));
 	if (!textChanged && !mediaChanged) {
 		return;
 	}
@@ -1690,11 +1727,10 @@ void State::edited(
 	}
 	const auto &settings = this->settings();
 	const auto formatting = (settings.flags & Saving::Flag::Formatting);
-	const auto media = Saving::SavesMedia(peer) ? item->media() : nullptr;
+	const auto media = Saving::SavesMedia(peer) ? wasMedia : nullptr;
 	noteKind(peer);
 	auto &chat = this->chat(peer->id);
 	auto &record = chat.records[item->id];
-	const auto edited = item->Get<HistoryMessageEdited>();
 	const auto date = serverDate(item);
 	if (!record.deleted) {
 		// Otherwise the copy of another device says more.
@@ -1719,15 +1755,15 @@ void State::edited(
 	}
 	record.changed = replaced;
 	auto version = Version{
-		.text = PreviousText(item, formatting),
-		.date = edited ? edited->date : date,
+		.text = PreviousText(was, formatting),
+		.date = wasEdited ? wasEdited : date,
 		.replaced = replaced,
 		.media = SerializeMedia(media),
 		.reactions = ((settings.flags & Saving::Flag::Reactions)
 			? SaveReactions(item)
 			: std::vector<SavedReaction>()),
-		.described = DescribedMedia(item),
-		.about = AboutMedia(item->media()),
+		.described = DescribedMedia(wasMedia, was),
+		.about = AboutMedia(wasMedia),
 	};
 	version.kind = version.media.isEmpty()
 		? UsageKind::Text
@@ -2770,6 +2806,27 @@ bool CanKeepForMe(
 		}
 	}
 	return true;
+}
+
+BeforeEdit::BeforeEdit(HistoryItem *item) {
+	const auto saved = item
+		? item->Get<HistoryMessageSavedMediaData>()
+		: nullptr;
+	if (saved) {
+		_data = std::make_unique<Was>(Was{
+			.id = item->fullId(),
+			.text = saved->text,
+			.media = saved->media ? saved->media->clone(item) : nullptr,
+			.editDate = saved->tghubEditDate,
+		});
+		EditedItem = _data.get();
+	}
+}
+
+BeforeEdit::~BeforeEdit() {
+	if (_data) {
+		EditedItem = nullptr;
+	}
 }
 
 KeepForMe::KeepForMe(bool keep) : _was(KeepingForMe) {

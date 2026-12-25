@@ -240,6 +240,7 @@ struct HistoryMessageSavedMediaData
 : RuntimeComponent<HistoryMessageSavedMediaData, HistoryItem> {
 	TextWithEntities text;
 	std::unique_ptr<Data::Media> media;
+	TimeId tghubEditDate = 0;
 };
 
 struct HistoryMessageSaved

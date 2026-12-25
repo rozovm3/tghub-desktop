@@ -2103,6 +2103,8 @@ void HistoryItem::savePreviousMedia() {
 	const auto data = Get<HistoryMessageSavedMediaData>();
 	data->text = originalText();
 	data->media = _media ? _media->clone(this) : nullptr;
+	const auto edited = Get<HistoryMessageEdited>();
+	data->tghubEditDate = edited ? edited->date : TimeId();
 }
 
 HistoryMessageContent HistoryItem::backupContent() {
@@ -2510,6 +2512,10 @@ void HistoryItem::applyEdition(HistoryMessageEdition &&edition) {
 		? CheckMessageMedia(*edition.mtpMedia)
 		: MediaCheckResult::Good;
 	if (updatingSavedLocalEdit) {
+		if (edition.editDate != -1) {
+			const auto saved = Get<HistoryMessageSavedMediaData>();
+			saved->tghubEditDate = edition.editDate;
+		}
 		Get<HistoryMessageSavedMediaData>()->media
 			= (mediaCheck != MediaCheckResult::Unsupported
 				&& edition.mtpMedia)

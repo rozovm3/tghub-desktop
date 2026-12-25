@@ -31,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "mtproto/mtproto_response.h"
+#include "tghub/tghub_message_history.h"
 #include "ui/boxes/confirm_box.h"
 
 namespace Api {
@@ -404,6 +405,9 @@ void EditMessageWithUploadedMedia(
 	const auto peer = item->history()->peer;
 	const auto itemId = item->fullId();
 	const auto done = [=](Fn<void()> applyUpdates) {
+		// TGHub: the item shows what it was changed to already.
+		const auto was = TGHub::MessageHistory::BeforeEdit(
+			session->data().message(itemId));
 		if (const auto item = session->data().message(itemId)) {
 			item->removeFromSharedMediaIndex();
 			item->clearSavedMedia();
