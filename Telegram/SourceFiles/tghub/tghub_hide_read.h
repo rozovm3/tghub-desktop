@@ -91,6 +91,16 @@ void SeenElsewhere(
 	MsgId till);
 void Opened(not_null<History*> history);
 
+// Till where it is marked as seen here, by my other devices too.
+[[nodiscard]] MsgId SeenHere(
+	not_null<Main::Session*> session,
+	PeerId peer,
+	MsgId rootId);
+
+// All that is marked so in chats and forum topics, without those whose date
+// isn't known: such a mark is of an earlier build and its message isn't loaded.
+[[nodiscard]] std::vector<SeenTill> SeenAll(not_null<Main::Session*> session);
+
 // The unread count to show for the server's count.
 [[nodiscard]] int Shown(not_null<const History*> history, int unread);
 [[nodiscard]] int Shown(

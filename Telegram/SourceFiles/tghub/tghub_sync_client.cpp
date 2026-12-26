@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/core_settings.h"
 #include "data/data_msg_id.h"
 #include "data/data_peer_id.h"
+#include "data/data_session.h"
 #include "lang/lang_keys.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
@@ -43,6 +44,7 @@ constexpr auto kMemberKey = "member";
 constexpr auto kPassedKey = "passed";
 constexpr auto kCatchesUpKey = "catches";
 constexpr auto kRepairedKey = "repaired";
+constexpr auto kSeenPrefix = "seen:";
 constexpr auto kGhostOffKey = "ghostoff";
 constexpr auto kUploadsKey = "uploads";
 constexpr auto kDownloadsKey = "downloads";
@@ -51,6 +53,10 @@ constexpr auto kToldKey = "told";
 constexpr auto kNoticedKey = "noticed";
 constexpr auto kNoticesKey = "notices";
 constexpr auto kInviteKey = "invite";
+
+// Everything was asked for once. Before "2" the marks that came were not
+// written down, so they could not be told from those made here.
+const auto kRepaired = QByteArray("2");
 
 const auto kStageCreate = QByteArray("create");
 const auto kStageJoin = QByteArray("join");
@@ -326,25 +332,22 @@ Client::Client(not_null<Main::Session*> session)
 	HideRead::SeenNew(
 		session
 	) | rpl::on_next([=](const HideRead::SeenTill &seen) {
-		const auto peer = PeerFrom(seen.peer);
 		if (view().stage != Stage::Connected
-			|| !peer
 			|| !Travels(seen.peer, _session->userId())) {
-			return;
+			return; // See passMarks().
 		}
-		_seen[{ seen.peer, seen.rootId }] = Seen{
-			.peer = *peer,
-			.root = (seen.rootId
-				? std::make_optional(uint32(seen.rootId.bare))
-				: std::nullopt),
-			.last = { uint32(seen.date), uint32(seen.till.bare) },
-		};
+		waitSeen(seen);
 		const auto now = crl::now();
 		if (!_seenTimer.isActive()) {
 			_seenTill = now + kSeenLimit;
 		}
 		_seenTimer.callOnce(
 			std::clamp(_seenTill - now, crl::time(1), kSeenDelay));
+	}, _lifetime);
+
+	session->data().chatsListLoadedEvents(
+	) | rpl::on_next([=] {
+		passMarks(); // More dates are known.
 	}, _lifetime);
 
 	Core::App().appDeactivatedValue(
@@ -465,6 +468,8 @@ void Client::stopHost(bool erase) {
 	_hashing = nullptr;
 	_uploads.clear();
 	_seen.clear();
+	_seenKnown.clear();
+	_marksReady = false;
 	_seenTimer.cancel();
 	_showTimer.cancel();
 	_passTimer.cancel();
@@ -544,6 +549,21 @@ void Client::opened(const ClientValues &values) {
 		}
 	}
 
+	for (const auto &[key, value] : values) {
+		if (key.startsWith(kSeenPrefix)) {
+			const auto parts = key.split(':');
+			const auto peer = (parts.size() == 3)
+				? DeserializePeerId(parts[1].toULongLong())
+				: PeerId();
+			if (peer) {
+				auto &known = _seenKnown[{
+					peer,
+					::MsgId(parts[2].toLongLong()),
+				}];
+				known = std::max(known, ::MsgId(value.toLongLong()));
+			}
+		}
+	}
 	if (const auto passed = get(kPassedKey)) {
 		_passed = passed->toInt();
 	}
@@ -603,7 +623,11 @@ void Client::opened(const ClientValues &values) {
 		ghostChanged(Ghost::Get(_session));
 		exceptionsChanged();
 		startPassing(_passed);
-		if (!get(kRepairedKey)) {
+		const auto repaired = get(kRepairedKey);
+		if (repaired && *repaired == kRepaired) {
+			_marksReady = true;
+			passMarks();
+		} else {
 			// Once: what was passed on before it was saved here may have been
 			// lost here, and a start doesn't bring it again.
 			_repairs = true;
@@ -840,7 +864,9 @@ void Client::connected() {
 	_host->uploads(view().uploads);
 	state()->syncBegan();
 	state()->setSync(this);
-	_host->setValue(kRepairedKey, QByteArray("1"));
+	_host->setValue(kRepairedKey, kRepaired);
+	_marksReady = true;
+	passMarks();
 	if (created) {
 		passSettings();
 	} else {
@@ -1234,14 +1260,79 @@ void Client::passMore() {
 	});
 }
 
+void Client::waitSeen(const HideRead::SeenTill &seen) {
+	if (const auto peer = PeerFrom(seen.peer)) {
+		_seen[{ seen.peer, seen.rootId }] = Seen{
+			.peer = *peer,
+			.root = (seen.rootId
+				? std::make_optional(uint32(seen.rootId.bare))
+				: std::nullopt),
+			.last = { uint32(seen.date), uint32(seen.till.bare) },
+		};
+	}
+}
+
 void Client::passSeen() {
 	_seenTimer.cancel();
 	if (view().stage != Stage::Connected) {
 		return;
 	}
 	for (const auto &[key, seen] : base::take(_seen)) {
-		record(BodySeen{ seen });
+		const auto &[peer, root] = key;
+		const auto till = ::MsgId(seen.last.id);
+		if (seenKnown(peer, root) < till) {
+			_seenKnown[key] = till;
+		}
+
+		// Written down when the engine has it on the disk, not before.
+		record(BodySeen{ seen }, [=, peer = peer, root = root] {
+			saveSeenKnown(peer, root);
+		});
 	}
+}
+
+// Those made while it wasn't connected, or by an earlier build.
+void Client::passMarks() {
+	if (!_opened || !_marksReady || view().stage != Stage::Connected) {
+		return;
+	}
+	for (const auto &seen : HideRead::SeenAll(_session)) {
+		const auto i = _seen.find({ seen.peer, seen.rootId });
+		if (seen.till > seenKnown(seen.peer, seen.rootId)
+			&& (i == end(_seen) || seen.till > ::MsgId(i->second.last.id))
+			&& Travels(seen.peer, _session->userId())) {
+			waitSeen(seen);
+		}
+	}
+	passSeen();
+}
+
+::MsgId Client::seenKnown(PeerId peer, ::MsgId root) const {
+	const auto i = _seenKnown.find({ peer, root });
+	return (i != end(_seenKnown)) ? i->second : ::MsgId();
+}
+
+void Client::setSeenKnown(PeerId peer, ::MsgId root, ::MsgId till) {
+	if (seenKnown(peer, root) == till) {
+		return;
+	} else if (till) {
+		_seenKnown[{ peer, root }] = till;
+	} else {
+		_seenKnown.remove({ peer, root });
+	}
+	saveSeenKnown(peer, root);
+}
+
+void Client::saveSeenKnown(PeerId peer, ::MsgId root) {
+	const auto till = seenKnown(peer, root);
+	_host->setValue(
+		(kSeenPrefix
+			+ QByteArray::number(SerializePeerId(peer))
+			+ ':'
+			+ QByteArray::number(qlonglong(root.bare))),
+		(till
+			? std::make_optional(QByteArray::number(qlonglong(till.bare)))
+			: std::nullopt));
 }
 
 void Client::startHashing() {
@@ -1354,7 +1445,9 @@ void Client::applyNext(std::shared_ptr<Applying> applying) {
 	const auto applied = state && state->syncApplied();
 	if (applied && base::take(_repaired)) {
 		_repairs = false;
-		_host->setValue(kRepairedKey, QByteArray("1"));
+		_host->setValue(kRepairedKey, kRepaired);
+		_marksReady = true;
+		passMarks();
 	}
 	if (_hiddenChanged) {
 		updateHidden(); // Another device may have brought some back.
@@ -1510,8 +1603,13 @@ void Client::applyMerged(const Body &body) {
 		|| !IsServerMsgId(till)) {
 		return;
 	}
+	// A later one made here that the others haven't got yet stays.
 	const auto i = _seen.find({ peer, root });
-	if (i == end(_seen) || i->second.last.id <= seen->value.last.id) {
+	const auto own = HideRead::SeenHere(_session, peer, root);
+	const auto stays = (i != end(_seen) && ::MsgId(i->second.last.id) > till)
+		|| (own > till && own > seenKnown(peer, root));
+	setSeenKnown(peer, root, till);
+	if (!stays) {
 		HideRead::SeenElsewhere(_session, peer, root, till);
 	}
 }
@@ -1519,11 +1617,10 @@ void Client::applyMerged(const Body &body) {
 void Client::applyGone(const Gone &gone) {
 	const auto &what = gone.what;
 	if (const auto seen = std::get_if<LostSeen>(&what)) {
-		HideRead::SeenElsewhere(
-			_session,
-			PeerTo(seen->value.peer),
-			::MsgId(seen->value.root.value_or(0)),
-			::MsgId());
+		const auto peer = PeerTo(seen->value.peer);
+		const auto root = ::MsgId(seen->value.root.value_or(0));
+		setSeenKnown(peer, root, ::MsgId());
+		HideRead::SeenElsewhere(_session, peer, root, ::MsgId());
 	} else if (const auto setting = std::get_if<LostSetting>(&what)) {
 		_told.erase(
 			ranges::remove(_told, setting->value, &Setting::key),

@@ -30,7 +30,8 @@ namespace TGHub::HideRead {
 namespace {
 
 // A QByteArray in the account's encrypted prefs: version, count, then
-// peer, root, till, hidden, server for each mark.
+// peer, root, till, hidden, server for each mark, then the date of each one:
+// earlier builds don't read so far.
 constexpr auto kMarksKey = std::string_view("tghub_hide_read");
 constexpr auto kElsewhereKey = std::string_view("tghub_sync_seen");
 constexpr auto kVersion = qint32(1);
@@ -45,6 +46,8 @@ struct Mark {
 	int hidden = 0;
 	// The server's unread count when hidden was last right.
 	int server = 0;
+	// Of the message, zero if it isn't known.
+	TimeId date = 0;
 	// Shown() takes it into account. Switched mark by mark, each one inside
 	// its chat's unread state notifier, so the chat list totals follow.
 	bool applied = false;
@@ -67,6 +70,7 @@ public:
 	[[nodiscard]] rpl::producer<SeenTill> seenNew() const;
 	void seenElsewhere(const Key &key, MsgId till);
 	void opened(not_null<History*> history);
+	[[nodiscard]] std::vector<SeenTill> all() const;
 
 private:
 	// Reads of the chat are held back, so its marks count.
@@ -225,6 +229,27 @@ void State::opened(not_null<History*> history) {
 	applyWaiting(history->peer->id);
 }
 
+std::vector<SeenTill> State::all() const {
+	auto result = std::vector<SeenTill>();
+	for (const auto &[key, mark] : _marks) {
+		const auto &[peerId, rootId] = key;
+		if (rootId) {
+			// Not the comments of a post, nor messages of a channel.
+			const auto peer = _session->data().peerLoaded(peerId);
+			if (rootId < 0 || !peer || !peer->isForum()) {
+				continue;
+			}
+		}
+		const auto item = mark.date
+			? nullptr
+			: _session->data().message(peerId, mark.till);
+		if (const auto date = item ? item->date() : mark.date) {
+			result.push_back({ peerId, rootId, mark.till, date });
+		}
+	}
+	return result;
+}
+
 void State::applyWaiting(PeerId peer) {
 	auto known = std::vector<Key>();
 	for (const auto &[key, till] : _elsewhere) {
@@ -370,6 +395,7 @@ void State::load() {
 		|| stream.status() != QDataStream::Ok) {
 		return;
 	}
+	auto keys = std::vector<Key>();
 	for (auto i = 0; i != count; ++i) {
 		auto peer = quint64();
 		auto root = qint64();
@@ -380,14 +406,27 @@ void State::load() {
 		if (stream.status() != QDataStream::Ok) {
 			_marks.clear();
 			return;
-		} else if (hidden > 0) {
-			const auto key = Key{ DeserializePeerId(peer), MsgId(root) };
+		}
+		const auto key = Key{ DeserializePeerId(peer), MsgId(root) };
+		keys.push_back(key);
+		if (hidden > 0) {
 			_marks.emplace(key, Mark{
 				.till = MsgId(till),
 				.hidden = hidden,
 				.server = server,
 				.applied = active(key),
 			});
+		}
+	}
+	for (const auto &key : keys) {
+		auto date = qint32();
+		stream >> date;
+		if (stream.status() != QDataStream::Ok) {
+			return; // Of an earlier build.
+		}
+		const auto i = _marks.find(key);
+		if (i != end(_marks)) {
+			i->second.date = date;
 		}
 	}
 }
@@ -415,6 +454,12 @@ void State::save() {
 				<< qint64(mark.till.bare)
 				<< qint32(mark.hidden)
 				<< qint32(mark.server);
+		}
+		index = 0;
+		for (const auto &[key, mark] : _marks) {
+			if (index++ >= skip) {
+				stream << qint32(mark.date);
+			}
 		}
 	}
 	_session->local().writePref<QByteArray>(kMarksKey, data);
@@ -447,6 +492,7 @@ void SeenNow(not_null<HistoryItem*> item) {
 		.till = item->id,
 		.hidden = std::max(unread - *still, 0),
 		.server = unread,
+		.date = item->date(),
 	});
 	state->seen(key, item);
 }
@@ -472,6 +518,20 @@ void Opened(not_null<History*> history) {
 	if (const auto state = Lookup(&history->session())) {
 		state->opened(history);
 	}
+}
+
+MsgId SeenHere(
+		not_null<Main::Session*> session,
+		PeerId peer,
+		MsgId rootId) {
+	const auto state = Lookup(session);
+	const auto mark = state ? state->lookup({ peer, rootId }) : nullptr;
+	return mark ? mark->till : MsgId();
+}
+
+std::vector<SeenTill> SeenAll(not_null<Main::Session*> session) {
+	const auto state = Lookup(session);
+	return state ? state->all() : std::vector<SeenTill>();
 }
 
 void Start(not_null<Main::Session*> session) {
@@ -522,6 +582,7 @@ void Seen(
 		.till = item->id,
 		.hidden = std::max(unread - *still, 0),
 		.server = unread,
+		.date = item->date(),
 	});
 	if (history->isForum()) {
 		state->seen(key, item);

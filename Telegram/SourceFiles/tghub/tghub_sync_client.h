@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/weak_ptr.h"
 #include "mtproto/sender.h"
 #include "tghub/tghub_ghost.h"
+#include "tghub/tghub_hide_read.h"
 #include "tghub/tghub_message_history_state.h"
 #include "tghub/tghub_saving.h"
 #include "tghub/tghub_sync_ghost.h"
@@ -218,7 +219,12 @@ private:
 
 	void startPassing(TimeId since);
 	void passMore();
+	void waitSeen(const HideRead::SeenTill &seen);
 	void passSeen();
+	void passMarks();
+	void setSeenKnown(PeerId peer, ::MsgId root, ::MsgId till);
+	void saveSeenKnown(PeerId peer, ::MsgId root);
+	[[nodiscard]] ::MsgId seenKnown(PeerId peer, ::MsgId root) const;
 	void startHashing();
 	void hashMore(std::shared_ptr<Hashing> hashing);
 	void hashingDone(std::shared_ptr<Hashing> hashing, bool good);
@@ -282,6 +288,10 @@ private:
 	base::flat_map<std::pair<PeerId, ::MsgId>, Seen> _seen;
 	base::Timer _seenTimer;
 	crl::time _seenTill = 0; // While it moves on, it waits till this.
+
+	// What was passed on or has come, a mark is passed on only if it is later.
+	base::flat_map<std::pair<PeerId, ::MsgId>, ::MsgId> _seenKnown;
+	bool _marksReady = false; // All that has come before is among them.
 
 	std::vector<Notice> _unseen; // Kept on the disk, they come once.
 	std::vector<Notice> _important; // To be shown in a box.
