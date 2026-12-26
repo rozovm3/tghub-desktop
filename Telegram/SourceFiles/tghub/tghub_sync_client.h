@@ -291,7 +291,6 @@ private:
 
 	// What was passed on or has come, a mark is passed on only if it is later.
 	base::flat_map<std::pair<PeerId, ::MsgId>, ::MsgId> _seenKnown;
-	bool _marksReady = false; // All that has come before is among them.
 
 	std::vector<Notice> _unseen; // Kept on the disk, they come once.
 	std::vector<Notice> _important; // To be shown in a box.

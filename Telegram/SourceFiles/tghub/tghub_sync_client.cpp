@@ -54,10 +54,6 @@ constexpr auto kNoticedKey = "noticed";
 constexpr auto kNoticesKey = "notices";
 constexpr auto kInviteKey = "invite";
 
-// Everything was asked for once. Before "2" the marks that came were not
-// written down, so they could not be told from those made here.
-const auto kRepaired = QByteArray("2");
-
 const auto kStageCreate = QByteArray("create");
 const auto kStageJoin = QByteArray("join");
 const auto kStageConnected = QByteArray("connected");
@@ -469,7 +465,6 @@ void Client::stopHost(bool erase) {
 	_uploads.clear();
 	_seen.clear();
 	_seenKnown.clear();
-	_marksReady = false;
 	_seenTimer.cancel();
 	_showTimer.cancel();
 	_passTimer.cancel();
@@ -623,11 +618,8 @@ void Client::opened(const ClientValues &values) {
 		ghostChanged(Ghost::Get(_session));
 		exceptionsChanged();
 		startPassing(_passed);
-		const auto repaired = get(kRepairedKey);
-		if (repaired && *repaired == kRepaired) {
-			_marksReady = true;
-			passMarks();
-		} else {
+		passMarks();
+		if (!get(kRepairedKey)) {
 			// Once: what was passed on before it was saved here may have been
 			// lost here, and a start doesn't bring it again.
 			_repairs = true;
@@ -864,8 +856,7 @@ void Client::connected() {
 	_host->uploads(view().uploads);
 	state()->syncBegan();
 	state()->setSync(this);
-	_host->setValue(kRepairedKey, kRepaired);
-	_marksReady = true;
+	_host->setValue(kRepairedKey, QByteArray("1"));
 	passMarks();
 	if (created) {
 		passSettings();
@@ -1291,9 +1282,11 @@ void Client::passSeen() {
 	}
 }
 
-// Those made while it wasn't connected, or by an earlier build.
+// Those made while it wasn't connected, or by an earlier build. That one didn't
+// write down which had come from other devices: the engine sends only what is
+// later than all it knows, so these don't go back.
 void Client::passMarks() {
-	if (!_opened || !_marksReady || view().stage != Stage::Connected) {
+	if (!_opened || view().stage != Stage::Connected) {
 		return;
 	}
 	for (const auto &seen : HideRead::SeenAll(_session)) {
@@ -1445,9 +1438,7 @@ void Client::applyNext(std::shared_ptr<Applying> applying) {
 	const auto applied = state && state->syncApplied();
 	if (applied && base::take(_repaired)) {
 		_repairs = false;
-		_host->setValue(kRepairedKey, kRepaired);
-		_marksReady = true;
-		passMarks();
+		_host->setValue(kRepairedKey, QByteArray("1"));
 	}
 	if (_hiddenChanged) {
 		updateHidden(); // Another device may have brought some back.
