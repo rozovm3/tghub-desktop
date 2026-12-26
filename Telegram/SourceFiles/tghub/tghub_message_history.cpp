@@ -1208,8 +1208,8 @@ void State::passSaved(Fn<void()> pass) {
 bool State::save(bool sync) {
 	_saveTimer.cancel();
 	// What was taken from another file has to be on the disk before that one
-	// is removed.
-	sync = sync || !_laterRead.empty();
+	// is removed, and what is passed on before it is.
+	sync = sync || !_laterRead.empty() || !_afterSave.empty();
 	if (!_key || _indexUnread) {
 		return false; // What waits is written by readAgain().
 	}
