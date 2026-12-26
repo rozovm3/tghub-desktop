@@ -1560,7 +1560,7 @@ dependencies = [
 [[package]]
 name = "tghub-sync-core"
 version = "0.1.0"
-source = "git+https://github.com/rozovm3/tghub-sync-core?rev=ae4b3e4d4ae37ce22a95740051f590a56611da2f#ae4b3e4d4ae37ce22a95740051f590a56611da2f"
+source = "git+https://github.com/rozovm3/tghub-sync-core?rev=521b7ab4b043051417fef834c27138b1377eee79#521b7ab4b043051417fef834c27138b1377eee79"
 dependencies = [
  "chacha20poly1305",
  "crypto_box",
@@ -1576,7 +1576,7 @@ dependencies = [
 [[package]]
 name = "tghub-sync-ffi"
 version = "0.1.0"
-source = "git+https://github.com/rozovm3/tghub-sync-core?rev=ae4b3e4d4ae37ce22a95740051f590a56611da2f#ae4b3e4d4ae37ce22a95740051f590a56611da2f"
+source = "git+https://github.com/rozovm3/tghub-sync-core?rev=521b7ab4b043051417fef834c27138b1377eee79#521b7ab4b043051417fef834c27138b1377eee79"
 dependencies = [
  "tghub-sync-core",
  "zeroize",

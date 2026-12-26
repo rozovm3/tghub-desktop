@@ -2079,7 +2079,7 @@ stage('tmarkdown', """
 # TGHub: the TGHub Sync client core (https://github.com/rozovm3/tghub-sync-core, MIT) joins the same archive,
 # pinned to a commit. Its lock file (upstream's plus the core's packages) lives in our tree, so the
 # core's revision and the lock's hash ride in the version as the other revisions do.
-tghubSyncRevision = 'ae4b3e4d4ae37ce22a95740051f590a56611da2f'
+tghubSyncRevision = '521b7ab4b043051417fef834c27138b1377eee79'
 tghubSyncLock = os.path.join(scriptPath, 'tghub', 'tdesktop_rust.Cargo.lock')
 tghubSyncLockHash = hashlib.sha256(open(tghubSyncLock, 'rb').read()).hexdigest()[:12]
 stage('tdesktop_rust', """
