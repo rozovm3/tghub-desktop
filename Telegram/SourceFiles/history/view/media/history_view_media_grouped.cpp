@@ -906,6 +906,7 @@ bool GroupedMedia::needInfoDisplay() const {
 		&& (item->isSending()
 			|| item->awaitingVideoProcessing()
 			|| item->hasFailed()
+			|| TGHub::MessageHistory::IsCopy(item) // TGHub.
 			|| _parent->isUnderCursor()
 			|| (_parent->delegate()->elementContext() == Context::ChatPreview)
 			|| _parent->isLastAndSelfMessage());

@@ -41,6 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
+#include "tghub/tghub_message_history.h"
 
 #include "styles/style_chat.h"
 
@@ -1116,6 +1117,7 @@ bool Photo::needInfoDisplay() const {
 		|| _parent->data()->hasFailed()
 		|| _parent->isUnderCursor()
 		|| (_parent->delegate()->elementContext() == Context::ChatPreview)
+		|| TGHub::MessageHistory::IsCopy(_parent->data()) // TGHub.
 		|| _parent->isLastAndSelfMessage();
 }
 

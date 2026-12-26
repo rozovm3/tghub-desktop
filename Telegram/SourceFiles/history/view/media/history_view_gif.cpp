@@ -59,6 +59,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
 
+#include "tghub/tghub_message_history.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
 
@@ -2733,6 +2734,7 @@ bool Gif::needInfoDisplay() const {
 	return item->isSending()
 		|| item->awaitingVideoProcessing()
 		|| _data->uploading()
+		|| TGHub::MessageHistory::IsCopy(item) // TGHub.
 		|| _parent->isUnderCursor()
 		|| (_parent->delegate()->elementContext() == Context::ChatPreview)
 		// Don't show the GIF badge if this message has text.
