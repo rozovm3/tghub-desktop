@@ -239,7 +239,8 @@ void AppendHistoryClientSideMessages(
 					break;
 				}
 			}
-			if (item->isSponsored()
+			if ((item->isSponsored()
+				|| TGHub::MessageHistory::IsCopy(item)) // TGHub
 				&& (to == dates.size())
 				&& (slice->skippedAfter != 0)) {
 				continue;

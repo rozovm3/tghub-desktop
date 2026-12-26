@@ -291,6 +291,11 @@ void RepliesList::appendClientSideMessages(MessagesSlice &slice) {
 					break;
 				}
 			}
+			if ((to == dates.size())
+				&& (slice.skippedAfter != 0)
+				&& TGHub::MessageHistory::IsCopy(item)) {
+				continue; // TGHub: its place isn't loaded yet.
+			}
 			dates.insert(dates.begin() + to, date);
 			slice.ids.insert(slice.ids.begin() + to, item->fullId());
 		}
