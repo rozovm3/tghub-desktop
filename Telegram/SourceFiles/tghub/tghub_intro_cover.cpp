@@ -12,11 +12,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace TGHub::IntroCover {
 namespace {
 
-// From docs/brand/tghub-plane-streaks.svg of the TGHub repository.
+// From docs/brand/tghub-plane.svg of the TGHub repository.
 constexpr auto kLeft = 159.;
-constexpr auto kTop = 188.3;
+constexpr auto kTop = 180.6;
 constexpr auto kWidth = 706.;
-constexpr auto kHeight = 647.4;
+constexpr auto kHeight = 662.8;
 constexpr auto kStroke = 18.;
 
 } // namespace
@@ -52,17 +52,14 @@ void PaintPlane(QPainter &p, const QRect &place) {
 		p.setBrush(color);
 		p.drawPolygon(points);
 	};
-	part(dark, { { { 365.7, 396.7 }, { 407.2, 446.1 }, { 159.0, 612.3 } } });
-	part(main, { { { 433.8, 508.0 }, { 475.3, 557.4 }, { 162.9, 777.5 } } });
-	part(dark, { { { 531.7, 594.5 }, { 573.2, 643.9 }, { 374.3, 768.6 } } });
-	part(light, { { { 865.0, 188.3 }, { 175.5, 370.8 }, { 499.7, 435.9 } } });
+	part(light, { { { 865.0, 180.6 }, { 159.0, 367.4 }, { 491.0, 434.0 } } });
 	part(dark, { {
-		{ 865.0, 188.3 },
-		{ 499.7, 435.9 },
-		{ 464.5, 524.4 },
-		{ 557.8, 505.1 },
+		{ 865.0, 180.6 },
+		{ 491.0, 434.0 },
+		{ 454.8, 524.8 },
+		{ 550.4, 505.0 },
 	} });
-	part(main, { { { 865.0, 188.3 }, { 557.8, 505.1 }, { 565.6, 835.7 } } });
+	part(main, { { { 865.0, 180.6 }, { 550.4, 505.0 }, { 558.3, 843.4 } } });
 	p.restore();
 }
 
