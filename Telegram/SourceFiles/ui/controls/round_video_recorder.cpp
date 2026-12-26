@@ -51,6 +51,10 @@ constexpr auto kOverlayOpaque = 1. - kOverlayOpacity;
 constexpr auto kOverlayUVOpaque = 128 * kOverlayOpaque;
 constexpr auto kTextOpaque = 100;
 
+// TGHub: nothing is burned into the video, neither the logo and the name of
+// Telegram nor our own. Outside of the circle it is still darkened.
+constexpr auto kBurnsLogo = false;
+
 using namespace FFmpeg;
 
 [[nodiscard]] int MinithumbSize() {
@@ -303,7 +307,9 @@ RoundVideoRecorder::Private::Private(
 , _timeoutTimer(_weak, [=] { timeout(); }) {
 	initEncoding();
 	initCircleMask();
-	initCircularTextAdd();
+	if constexpr (kBurnsLogo) {
+		initCircularTextAdd();
+	}
 	initMinithumbsCanvas();
 
 	_timeoutTimer.callOnce(kInitTimeout);
@@ -920,7 +926,9 @@ void RoundVideoRecorder::Private::drawLogoOnYUV420P(
 	const auto logoStartY = logoBottom;
 	const auto logoEndY = logoBottom + kLogoSize;
 
-	const auto &currentLogo = PrecomputedLogos()[_logoFrameCounter];
+	const auto currentLogo = kBurnsLogo
+		? &PrecomputedLogos()[_logoFrameCounter]
+		: nullptr;
 	_logoFrameCounter = (_logoFrameCounter + 1) % kPlainLogoFrames.size();
 
 	auto yData = frame->data[0];
@@ -939,10 +947,11 @@ void RoundVideoRecorder::Private::drawLogoOnYUV420P(
 					+ 16 * kOverlayOpaque);
 			}
 		}
-		if (y >= logoStartY && y < logoEndY) {
+		if (currentLogo && y >= logoStartY && y < logoEndY) {
 			const auto logoY = y - logoBottom;
 			for (auto x = logoStartX; x < logoEndX; ++x) {
-				const auto blendedValue = currentLogo[x - kLogoXShift][logoY];
+				const auto blendedValue
+					= (*currentLogo)[x - kLogoXShift][logoY];
 				if (blendedValue > 0) {
 					const auto logoFactor = blendedValue / 255.0f;
 					yData[x] = static_cast<uint8_t>(yData[x] * (1 - logoFactor)
@@ -950,9 +959,11 @@ void RoundVideoRecorder::Private::drawLogoOnYUV420P(
 				}
 			}
 		}
-		const auto textRow = _circularTextAdd.data() + maskRow;
-		for (auto x = 0; x < width; ++x) {
-			yData[x] = std::min(yData[x] + int(textRow[x]), 255);
+		if constexpr (kBurnsLogo) {
+			const auto textRow = _circularTextAdd.data() + maskRow;
+			for (auto x = 0; x < width; ++x) {
+				yData[x] = std::min(yData[x] + int(textRow[x]), 255);
+			}
 		}
 		yData += width + ySkip;
 
