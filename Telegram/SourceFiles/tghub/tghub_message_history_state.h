@@ -330,6 +330,7 @@ private:
 		MsgId topicRootId,
 		HistoryItem *last);
 	void createRowCopy(PeerId peer, MsgId topicRootId);
+	void originalRemoved(not_null<const HistoryItem*> item);
 	void refreshRow(not_null<History*> history, MsgId topicRootId);
 	void replaceCopy(PeerId peer, const Record &record);
 	void destroyCopy(PeerId peer, MsgId original);
@@ -344,6 +345,9 @@ private:
 	void fillForwards(PeerId peer, Record &record);
 	void leaveSync(PeerId peer, Chat &chat, bool drop);
 	[[nodiscard]] Chat *syncChat(PeerId peer);
+	// Other devices are told only of what is on the disk here: the engine
+	// doesn't repeat to this device what comes from it.
+	void passSaved(Fn<void()> pass);
 	void passCopy(PeerId peer, MsgId id);
 	void passVersion(PeerId peer, MsgId id, TimeId replaced);
 	void passFile(PeerId peer, MsgId id, TimeId version);
@@ -391,6 +395,7 @@ private:
 	base::flat_set<std::pair<PeerId, MsgId>> _storing;
 	base::flat_set<std::pair<PeerId, MsgId>> _rowRequests;
 	base::flat_set<PeerId> _dirty;
+	std::vector<Fn<void()>> _afterSave;
 	bool _indexDirty = false;
 	base::Timer _saveTimer;
 	base::Timer _cleanupTimer;

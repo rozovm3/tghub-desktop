@@ -94,6 +94,7 @@ const auto kIndexName = u"index"_q;
 constexpr auto kIndexVersion = quint32(4);
 constexpr auto kRecordSizeHint = 256;
 constexpr auto kSaveDelay = crl::time(1000);
+constexpr auto kSaveToPassDelay = crl::time(200);
 constexpr auto kSaveRetryDelay = crl::time(10 * 1000);
 constexpr auto kReadRetryFirst = crl::time(10 * 1000);
 constexpr auto kReadRetryLast = crl::time(10 * 60 * 1000);
@@ -831,6 +832,7 @@ State::State(not_null<Main::Session*> session)
 	_session->data().itemRemoved(
 	) | rpl::on_next([=](not_null<const HistoryItem*> item) {
 		_copies.remove(item);
+		originalRemoved(item);
 	}, _lifetime);
 	_cleanupTimer.callOnce(kCleanupDelay);
 }
@@ -1186,7 +1188,21 @@ auto State::kindOf(PeerId peer, const Chat &chat) const
 
 void State::changed(PeerId peer) {
 	_dirty.emplace(peer);
-	_saveTimer.callOnce(kSaveDelay);
+	if (_afterSave.empty() || !_saveTimer.isActive()) {
+		_saveTimer.callOnce(kSaveDelay);
+	}
+}
+
+void State::passSaved(Fn<void()> pass) {
+	if (!_sync) {
+		return;
+	} else if (_dirty.empty() && _afterSave.empty()) {
+		pass();
+		return;
+	} else if (_afterSave.empty()) {
+		_saveTimer.callOnce(kSaveToPassDelay);
+	}
+	_afterSave.push_back(std::move(pass));
 }
 
 bool State::save(bool sync) {
@@ -1247,6 +1263,9 @@ bool State::save(bool sync) {
 			for (const auto &name : base::take(_laterRead)) {
 				_archive.clear(name);
 			}
+		}
+		for (const auto &pass : base::take(_afterSave)) {
+			pass();
 		}
 		return true;
 	}
@@ -1386,7 +1405,9 @@ void State::deleted(
 				viewed.flags |= RecordFlag::BurnedRemoved;
 				viewed.changed = viewed.deleted = now;
 				changed(peer->id);
-				passCopy(peer->id, item->id);
+				passSaved([=, peer = peer->id, id = item->id] {
+					passCopy(peer, id);
+				});
 				if (const auto copy = findCopy(peer->id, item->id)) {
 					history->owner().requestItemViewRefresh(copy);
 				}
@@ -1519,7 +1540,9 @@ void State::deleted(
 			record.flags |= RecordFlag::MediaRemoved;
 		}
 		changed(peer->id);
-		passCopy(peer->id, item->id);
+		passSaved([=, peer = peer->id, id = item->id] {
+			passCopy(peer, id);
+		});
 		if (findCopy(peer->id, item->id)) {
 			continue;
 		} else if (record.media.isEmpty()) {
@@ -1674,6 +1697,38 @@ void State::createRowCopy(PeerId peer, MsgId topicRootId) {
 	}
 }
 
+// Another device had saved it deleted while it was still here, and here it
+// has gone without being saved.
+void State::originalRemoved(not_null<const HistoryItem*> item) {
+	const auto peer = item->history()->peer->id;
+	const auto id = item->id;
+	const auto i = _chats.find(peer);
+	if (!item->isRegular() || i == end(_chats) || !i->second.restored) {
+		return;
+	}
+	const auto &records = i->second.records;
+	const auto j = records.find(id);
+	if (j == end(records)
+		|| !(j->second.flags & RecordFlag::Foreign)
+		|| !IsShown(j->second)) {
+		return;
+	}
+	// Not here: the messages are being destroyed.
+	crl::on_main(this, [=] {
+		const auto history = _session->data().historyLoaded(peer);
+		const auto &records = chat(peer).records;
+		const auto i = records.find(id);
+		if (history
+			&& chat(peer).restored
+			&& (i != end(records))
+			&& showsNow(peer, i->second)
+			&& restoreOne(history, i->second)) {
+			history->checkLocalMessages();
+			refreshRow(history, MsgId());
+		}
+	});
+}
+
 void State::refreshRow(not_null<History*> history, MsgId topicRootId) {
 	history->tghubRefreshChatListCopy();
 	if (const auto topic = topicRootId
@@ -1776,7 +1831,9 @@ void State::edited(
 	}
 	record.versions.push_back(std::move(version));
 	changed(peer->id);
-	passVersion(peer->id, item->id, replaced);
+	passSaved([=, peer = peer->id, id = item->id] {
+		passVersion(peer, id, replaced);
+	});
 	if (mediaChanged && media) {
 		// A caption edit keeps the media, it is still in the message.
 		const auto weak = base::make_weak(this);
@@ -2037,7 +2094,9 @@ void State::storeMedia(
 					}, std::move(value));
 					if (isMain) {
 						known(true);
-						passFile(peer, id, version);
+						passSaved([=] {
+							passFile(peer, id, version);
+						});
 					}
 				} else if (isMain && document) {
 					storeUncached(peer, id, document, kind, version, known);

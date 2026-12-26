@@ -180,6 +180,7 @@ void State::setSync(SyncPort *port) {
 	_sync = port;
 	if (!port) {
 		_touched.clear();
+		_afterSave.clear();
 	}
 }
 
