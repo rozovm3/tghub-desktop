@@ -42,6 +42,7 @@ constexpr auto kDevicesKey = "devices";
 constexpr auto kMemberKey = "member";
 constexpr auto kPassedKey = "passed";
 constexpr auto kCatchesUpKey = "catches";
+constexpr auto kRepairedKey = "repaired";
 constexpr auto kGhostOffKey = "ghostoff";
 constexpr auto kUploadsKey = "uploads";
 constexpr auto kDownloadsKey = "downloads";
@@ -470,6 +471,7 @@ void Client::stopHost(bool erase) {
 	_passChats.clear();
 	_passOwn.clear();
 	_passing = _passWaits = _showing = _showAgain = _opened = false;
+	_repairs = _repaired = false;
 	_hiddenChanged = false;
 	_passed = 0;
 	_catchesUp = false;
@@ -601,6 +603,12 @@ void Client::opened(const ClientValues &values) {
 		ghostChanged(Ghost::Get(_session));
 		exceptionsChanged();
 		startPassing(_passed);
+		if (!get(kRepairedKey)) {
+			// Once: what was passed on before it was saved here may have been
+			// lost here, and a start doesn't bring it again.
+			_repairs = true;
+			_showTimer.callOnce(kShowDelay);
+		}
 	}
 }
 
@@ -832,6 +840,7 @@ void Client::connected() {
 	_host->uploads(view().uploads);
 	state()->syncBegan();
 	state()->setSync(this);
+	_host->setValue(kRepairedKey, QByteArray("1"));
 	if (created) {
 		passSettings();
 	} else {
@@ -1343,6 +1352,10 @@ void Client::applyNext(std::shared_ptr<Applying> applying) {
 	}
 	const auto state = this->state();
 	const auto applied = state && state->syncApplied();
+	if (applied && base::take(_repaired)) {
+		_repairs = false;
+		_host->setValue(kRepairedKey, QByteArray("1"));
+	}
 	if (_hiddenChanged) {
 		updateHidden(); // Another device may have brought some back.
 	}
@@ -1373,6 +1386,8 @@ void Client::apply(const Event &event) {
 			_showing = false;
 			if (base::take(_showAgain)) {
 				_showTimer.callOnce(kShowDelay);
+			} else {
+				_repaired = _repairs;
 			}
 		}
 	}, [&](const EventDevices &data) {

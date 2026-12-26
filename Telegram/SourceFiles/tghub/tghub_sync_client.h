@@ -257,6 +257,8 @@ private:
 	bool _leaveRestores = false;
 	bool _showing = false;
 	bool _showAgain = false;
+	bool _repairs = false;
+	bool _repaired = false;
 	base::Timer _showTimer;
 
 	// What was saved before, a chat after another.
